@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.core.graphics.createBitmap
 import kotlin.math.sin
 
@@ -28,27 +29,16 @@ class GradientPreset(
 )
 
 object Gradients {
+    /** The key of "Hills, Through the Day", whose picture changes with the time. */
+    const val SKY_HILLS = "hills_sky"
+
     val presets = listOf(
-        GradientPreset("hills_dawn", "山丘 · 黎明", "Hills, Dawn") { w, h ->
-            hills(w, h, sky(0xFF7B8FD6, 0xFFE9B7C9, 0xFFFFD9B8), 0.7f, 0.6f, 0xFFFFD6AA, 0.7f, listOf(
-                0xFFB7A3D8 to 0xFFC9B2D9, 0xFF8F7FC4 to 0xFFA38FC8, 0xFF6A5AA8 to 0xFF7B66AE, 0xFF433878 to 0xFF3A2F66,
-            ))
-        },
-        GradientPreset("hills_dusk", "山丘 · 暮色", "Hills, Dusk") { w, h ->
-            hills(w, h, sky(0xFF16244F, 0xFFC25B6B, 0xFFF59B5B), 0.35f, 0.62f, 0xFFFFA05A, 0.65f, listOf(
-                0xFF7D3F63 to 0xFF8A4762, 0xFF552D5A to 0xFF5B2F55, 0xFF33204A to 0xFF2C1C40, 0xFF170F2A to 0xFF120B20,
-            ))
-        },
-        GradientPreset("hills_mist", "山丘 · 晨雾", "Hills, Mist") { w, h ->
-            hills(w, h, sky(0xFFA9C9D8, 0xFFDBE8E3, 0xFFF3EFE2), 0.3f, 0.55f, 0xFFFFFAEB, 0.7f, listOf(
-                0xFFA8C2BB to 0xFFB9D0C6, 0xFF7EA79F to 0xFF8FB3A7, 0xFF4F8178 to 0xFF5D8B7D, 0xFF2A5249 to 0xFF24463D,
-            ))
-        },
-        GradientPreset("hills_night", "山丘 · 夜", "Hills, Night") { w, h ->
-            hills(w, h, sky(0xFF04081C, 0xFF14285A, 0xFF2F4D86), 0.62f, 0.58f, 0xFF78AAFF, 0.35f, listOf(
-                0xFF1F3566 to 0xFF253C70, 0xFF162851 to 0xFF182B55, 0xFF0D1B3A to 0xFF0B1733, 0xFF050C1F to 0xFF040917,
-            ))
-        },
+        GradientPreset("hills_dawn", "山丘 · 黎明", "Hills, Dawn") { w, h -> hills(w, h, SkyHills.DAWN) },
+        GradientPreset("hills_dusk", "山丘 · 暮色", "Hills, Dusk") { w, h -> hills(w, h, SkyHills.DUSK) },
+        GradientPreset("hills_mist", "山丘 · 晨雾", "Hills, Mist") { w, h -> hills(w, h, SkyHills.MIST) },
+        GradientPreset("hills_night", "山丘 · 夜", "Hills, Night") { w, h -> hills(w, h, SkyHills.NIGHT) },
+        // After the four (presets.first() is the stand-in picture). Follows the sky outside: SkyHills, drawn again every 15 minutes while Home shows it.
+        GradientPreset(SKY_HILLS, "山丘 · 随时间", "Hills, Through the Day") { w, h -> hills(w, h, SkyHills.lookNow()) },
         GradientPreset("dunes_gold", "沙丘 · 金色", "Dunes, Gold") { w, h ->
             dunes(w, h, sky(0xFF4F7FBF, 0xFFA7C3DD, 0xFFF5D3A0), 0.8f, 0.45f, 0xFFFFE6B4, 0.5f, listOf(
                 0xFFF3C58A to 0xFFE7A96A, 0xFFEEB06C to 0xFFD98E4F, 0xFFE39A52 to 0xFFC9733A, 0xFFD4843F to 0xFFB25D2B,
@@ -168,12 +158,56 @@ object Gradients {
         }
     }
 
-    private fun Canvas.hills(w: Float, h: Float, sky: IntArray, sunX: Float, sunY: Float, glow: Long, glowA: Float, layers: List<Pair<Long, Long>>) {
-        drawRect(0f, 0f, w, h, paint(vertical(0f, h * 0.75f, sky)))
-        glowAt(w, h, w * sunX, h * sunY, w * 0.45f, glow, glowA)
-        layers.forEachIndexed { i, l ->
+    private fun Canvas.hills(w: Float, h: Float, look: HillsLook) {
+        drawRect(0f, 0f, w, h, paint(vertical(0f, h * 0.75f, look.sky)))
+        glowAt(w, h, w * look.sunX, h * look.sunY, w * 0.45f, look.glow.toLong() and 0xFFFFFFFFL, look.glowA)
+        // Behind the hills, which hide what is low down as real ones would.
+        look.night?.let { nightSky(w, h, it) }
+        look.layers.forEachIndexed { i, l ->
             val base = h * (0.45f + i * 0.11f)
-            drawPath(ridge(w, h, base, h * (0.09f - i * 0.006f), 7 + i * 13), paint(vertical(base - h * 0.1f, h, pair(l))))
+            drawPath(ridge(w, h, base, h * (0.09f - i * 0.006f), 7 + i * 13), paint(vertical(base - h * 0.1f, h, intArrayOf(l.first, l.second))))
+        }
+    }
+
+    private fun Canvas.nightSky(w: Float, h: Float, sky: NightSky) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        for (d in sky.dots) {
+            val cx = d.x * w; val cy = d.y * h; val r = d.r * h
+            if (d.halo) {
+                val c = d.color and 0xFFFFFF
+                p.shader = RadialGradient(cx, cy, r * 5, c or ((d.alpha * 90).toInt() shl 24), c, Shader.TileMode.CLAMP)
+                drawCircle(cx, cy, r * 5, p)
+                p.shader = null
+            }
+            p.color = (d.color and 0xFFFFFF) or ((d.alpha * 255).toInt() shl 24)
+            drawCircle(cx, cy, r, p)
+        }
+        for (m in sky.meteors) {
+            val x0 = m.x0 * w; val y0 = m.y0 * h; val x1 = m.x1 * w; val y1 = m.y1 * h
+            // Faint where it started, brightest at the head.
+            drawLine(x0, y0, x1, y1, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeWidth = h * 0.0022f
+                strokeCap = Paint.Cap.ROUND
+                shader = LinearGradient(x0, y0, x1, y1, 0x00FFFFFF, ((m.alpha * 255).toInt() shl 24) or 0xFFFFFF, Shader.TileMode.CLAMP)
+            })
+        }
+        sky.moon?.let { m ->
+            val cx = m.x * w; val cy = m.y * h; val r = m.r * h
+            val glowA = (m.alpha * (0.12f + 0.3f * m.lit.toFloat()) * 255).toInt()
+            p.shader = RadialGradient(cx, cy, r * 6, (glowA shl 24) or 0xE8EEFF, 0x00E8EEFF, Shader.TileMode.CLAMP)
+            drawCircle(cx, cy, r * 6, p)
+            p.shader = null
+            // The dark part faintly, the lit part over it, turned to face the Sun.
+            p.color = ((m.alpha * 40).toInt() shl 24) or 0xFFFFFF
+            drawCircle(cx, cy, r, p)
+            val phase = kotlin.math.acos((1 - 2 * m.lit).coerceIn(-1.0, 1.0)) / (2 * Math.PI)
+            val lit = app.orchard.tv.ui.home.MoonPhase.litPath(phase, androidx.compose.ui.geometry.Offset(0f, 0f), r)
+            save()
+            translate(cx, cy)
+            rotate(m.lightDeg)
+            p.color = ((m.alpha * 255).toInt() shl 24) or 0xF4F1E8
+            drawPath(lit.asAndroidPath(), p)
+            restore()
         }
     }
 

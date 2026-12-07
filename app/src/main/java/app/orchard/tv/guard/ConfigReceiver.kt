@@ -231,6 +231,126 @@ class ConfigReceiver : BroadcastReceiver() {
             Wallpapers.init(context)
             ScreensaverMode.entries.firstOrNull { it.key == key }?.let { Wallpapers.chooseScreensaver(it) }
         }
+        // ... --es info_event cricket --es id <match> --es text 'IND 245/4 (38.2) v AUS 296' --ei ttl 180
+        //       [--ez banner true --es banner_text 'Wicket! ...']
+        //     --es info_event clear [--es id <match>]   (one line, or all of them)
+        //                                 (sent by the owner's Raspberry Pi: a line under the clock until
+        //                                 ttl seconds pass, two at most, newest first; with banner, also
+        //                                 over the app in front, one a minute at most)
+        intent.getStringExtra("info_event")?.let { kind ->
+            val id = intent.getStringExtra("id")?.takeIf { it.isNotBlank() }
+            val now = System.currentTimeMillis()
+            if (kind == "clear") {
+                app.orchard.tv.info.InfoLines.clear(id)
+                resultData = "info_event=clear ${id ?: "all"}"
+                return
+            }
+            val text = intent.getStringExtra("text")?.takeIf { it.isNotBlank() }
+            if (text == null) { resultData = "info_event: no text"; return }
+            val line = app.orchard.tv.info.InfoLines.Line(
+                id ?: kind, kind, text, now + intent.getIntExtra("ttl", 180).coerceIn(5, 6 * 3600) * 1000L, now,
+            )
+            app.orchard.tv.info.InfoLines.put(line)
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            val banner = intent.getBooleanExtra("banner", false) && !HomeGuardService.homeInFront &&
+                elapsed - lastInfoBanner > 60_000L
+            if (banner) {
+                val mark = app.orchard.tv.info.InfoLines.mark(kind)
+                fun unmarked(t: String) = mark?.let { t.removePrefix(it).trim() } ?: t
+                val bannerText = intent.getStringExtra("banner_text")?.takeIf { it.isNotBlank() }?.let(::unmarked)
+                // The card: the moment over the live line (the line itself when the moment is all there is).
+                val shownCard = HomeGuardService.showInfoCard(
+                    mark, bannerText ?: unmarked(text), unmarked(text).takeIf { bannerText != null && it != bannerText },
+                )
+                val shown = bannerText?.let { t -> mark?.let { "$it  $t" } ?: t } ?: line.shown
+                if (shownCard || HomeGuardService.showBanner(shown)) lastInfoBanner = elapsed
+            }
+            resultData = "info_event=$kind id=${line.id} banner=$banner"
+            return
+        }
+        // ... --es sky_event plane --es name 'IndiGo 6E 2135' [--es from Bengaluru --es to Delhi]
+        //       --ei alt_m 2400 --ef bearing 45 [--es type A320] [--ez notable true] --ei ttl 60
+        //       [--es from_code BLR --es to_code DEL --ei elev 18 --es reason big_jet --es vs up|down]   (for the card)
+        //     --es sky_event iss --ei in_min 8 --ef bearing 260 [--ez notable true] [--ei max_alt 67] --ei ttl 600   (0 min: overhead now)
+        //     --es sky_event clear
+        //                                 (sent by the owner's Raspberry Pi, which watches ADS-B and the
+        //                                 ISS: a line under the clock until ttl seconds pass; a notable
+        //                                 one also as a banner over the app in front, one per 10 minutes)
+        intent.getStringExtra("sky_event")?.let { kind ->
+            val until = System.currentTimeMillis() + intent.getIntExtra("ttl", 60).coerceIn(5, 3600) * 1000L
+            val bearing = intent.getFloatExtra("bearing", 0f).toDouble()
+            val event = when (kind) {
+                "plane" -> app.orchard.tv.sky.SkyEvent.Plane(
+                    intent.getStringExtra("name").orEmpty().ifBlank { "?" },
+                    intent.getStringExtra("from")?.takeIf { it.isNotBlank() },
+                    intent.getStringExtra("to")?.takeIf { it.isNotBlank() },
+                    intent.getIntExtra("alt_m", 0), bearing,
+                    intent.getStringExtra("type")?.takeIf { it.isNotBlank() },
+                    intent.getBooleanExtra("notable", false), until,
+                    fromCode = intent.getStringExtra("from_code")?.takeIf { it.isNotBlank() },
+                    toCode = intent.getStringExtra("to_code")?.takeIf { it.isNotBlank() },
+                    elevation = if (intent.hasExtra("elev")) intent.getIntExtra("elev", 0) else null,
+                    reason = intent.getStringExtra("reason")?.takeIf { it.isNotBlank() },
+                    vertical = intent.getStringExtra("vs")?.takeIf { it == "up" || it == "down" },
+                )
+                "iss" -> app.orchard.tv.sky.SkyEvent.Iss(
+                    intent.getIntExtra("in_min", 0), bearing, intent.getBooleanExtra("notable", false), until,
+                    maxAltitude = if (intent.hasExtra("max_alt")) intent.getIntExtra("max_alt", 0) else null,
+                )
+                else -> null
+            }
+            app.orchard.tv.sky.SkyEvents.current = event
+            val text = event?.let { app.orchard.tv.sky.Tonight.eventText(context, it) }
+            val now = android.os.SystemClock.elapsedRealtime()
+            // A very low plane (the owner's favourite: the ones heard from the house) after 3 minutes.
+            val gap = if ((event as? app.orchard.tv.sky.SkyEvent.Plane)?.reason == "very_low") 3 * 60_000L else 10 * 60_000L
+            val banner = event != null && event.notable && !HomeGuardService.homeInFront &&
+                (event is app.orchard.tv.sky.SkyEvent.Iss || now - lastSkyBanner > gap)
+            // The card where it can be drawn (Android 8+), the plain banner before.
+            if (banner && text != null && (HomeGuardService.showSkyCard(event!!) ||
+                    HomeGuardService.showBanner((if (event is app.orchard.tv.sky.SkyEvent.Plane) "\u2708\uFE0E  " else "\u2726  ") + text))) {
+                if (event is app.orchard.tv.sky.SkyEvent.Plane) lastSkyBanner = now
+            }
+            resultData = "sky_event=$kind banner=$banner ${text.orEmpty()}"
+            return
+        }
+        // ... --es sky_place '12.9716,77.5946'   (the exact place the sky is worked out for, latitude and
+        //                                 longitude, kept on this TV only so the coordinates are not in the
+        //                                 repository; '' goes back to the weather's city. The reply names
+        //                                 the place in use.)
+        intent.getStringExtra("sky_place")?.let { text ->
+            Wallpapers.init(context)
+            val ok = app.orchard.tv.sky.SkyPlace.set(context, text)
+            val (lat, lon) = app.orchard.tv.wallpaper.SkyHills.place()
+            resultData = "sky_place=$lat,$lon${if (ok) "" else " (not changed: '$text' is not 'lat,lon')"}"
+            return
+        }
+        // ... --ez sky_calendar true   (the next 60 days of the night sky for that place, one event per
+        //                                 line in English: meteor shower peaks, full and new moons, the
+        //                                 Moon and planets close together, oppositions, eclipses seen
+        //                                 from here; for the Raspberry Pi and for debugging)
+        if (intent.getBooleanExtra("sky_calendar", false)) {
+            Wallpapers.init(context)
+            val (lat, lon) = app.orchard.tv.wallpaper.SkyHills.place()
+            val from = app.orchard.tv.wallpaper.SkyHills.pinnedMs ?: System.currentTimeMillis()
+            resultData = "sky_calendar place=$lat,$lon\n" +
+                app.orchard.tv.sky.Upcoming.calendar(from, lat, lon, java.time.ZoneId.systemDefault())
+            return
+        }
+        // ... --es sky_at 06:30 | 2026-12-13T23:00   ("Hills, Through the Day" and the sky line for
+        //                                 that time, to preview them; '' goes back to now. Until
+        //                                 Aerial restarts.)
+        intent.getStringExtra("sky_at")?.let { at ->
+            Wallpapers.init(context)
+            // "HH:mm" today, or "yyyy-MM-ddTHH:mm" another day (a shower's night, a moonlit one).
+            app.orchard.tv.wallpaper.SkyHills.pinnedMs = at.takeIf { it.isNotBlank() }?.let {
+                (if ('T' in it) java.time.LocalDateTime.parse(it) else java.time.LocalDate.now().atTime(java.time.LocalTime.parse(it)))
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }
+            Wallpapers.rotateIfDue()
+            resultData = "sky_at=${at.ifBlank { "now" }}"
+            return
+        }
         // ... --es wallpaper aerial:live   (choose a wallpaper by id, as the phone page does, for
         //                                 measuring with a film; the reply names the one before
         //                                 and the aerial quality, to put the owner's back. ""
@@ -271,5 +391,13 @@ class ConfigReceiver : BroadcastReceiver() {
         GuardSetup.ensureEnabled(context)
         resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
             (GuardSetup.keepAdbEnded(context)?.let { " keep_adb_ended=($it)" } ?: "")
+    }
+
+    private companion object {
+        /** When a plane's card last showed over an app, in elapsed time: one per 10 minutes (3 for a very low one). */
+        @Volatile var lastSkyBanner = Long.MIN_VALUE / 2
+
+        /** When an info line's banner last showed, in elapsed time: one a minute. */
+        @Volatile var lastInfoBanner = Long.MIN_VALUE / 2
     }
 }
