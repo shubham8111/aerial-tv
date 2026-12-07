@@ -2350,16 +2350,20 @@ class HomeGuardService : AccessibilityService() {
         val v = cardView ?: return@Runnable
         cardView = null
         // Out as it came in, faster: then gone.
-        v.animate().alpha(0f).translationY(-8 * resources.displayMetrics.widthPixels / 960f).setDuration(220)
+        v.animate().alpha(0f).translationY(8 * resources.displayMetrics.widthPixels / 960f).setDuration(220)
             .withEndAction { runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }.start()
     }
 
-    /** A card ([SkyCard]) in the top right corner, over the app in front, for [CARD_MS]. */
+    /**
+     * A card ([SkyCard]) in the bottom right corner, over the app in front, for [CARD_MS]: drawn at
+     * [CARD_SCALE] of its design size, so it keeps clear of what is being watched.
+     */
     private fun card(build: (dp: Float) -> android.view.View) {
         val wm = getSystemService<android.view.WindowManager>() ?: return
         handler.removeCallbacks(removeCard)
         cardView?.let { old -> cardView = null; runCatching { wm.removeView(old) } }
-        val dp = resources.displayMetrics.widthPixels / 960f
+        val screenDp = resources.displayMetrics.widthPixels / 960f
+        val dp = screenDp * CARD_SCALE
         val view = runCatching { build(dp) }.getOrElse { Log.w(TAG, "could not build a card", it); return }
         @Suppress("InlinedApi")
         val lp = android.view.WindowManager.LayoutParams(
@@ -2369,12 +2373,12 @@ class HomeGuardService : AccessibilityService() {
                 android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = android.view.Gravity.TOP or android.view.Gravity.END
-            x = (32 * dp).toInt()
-            y = (28 * dp).toInt()
+            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+            x = (28 * screenDp).toInt()
+            y = (24 * screenDp).toInt()
         }
         view.alpha = 0f
-        view.translationY = -12 * dp
+        view.translationY = 12 * screenDp
         runCatching { wm.addView(view, lp); cardView = view }.onFailure { Log.w(TAG, "could not show a sky card", it); return }
         // In once, eased like Aerial's own panels (Motion.EaseOut); nothing moves while it shows.
         view.animate().alpha(1f).translationY(0f).setDuration(320)
@@ -3032,6 +3036,7 @@ class HomeGuardService : AccessibilityService() {
         private val SOURCE_SWITCHERS = setOf("com.tianci.tv")
         private const val BANNER_MS = 8_000L
         private const val CARD_MS = 9_000L
+        private const val CARD_SCALE = 0.74f
         private const val VENDOR_HOME_PREFIX = "android.intent.category.HOME."
         private const val VENDOR_HOME_SUFFIX = "_HOME"
 

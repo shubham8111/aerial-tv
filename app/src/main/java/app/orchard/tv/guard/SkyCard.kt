@@ -22,7 +22,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * The card a plane or the ISS gets over the app in front (HomeGuardService.showCard): who it is,
+ * The card a plane or the ISS gets over the app in front, bottom right (HomeGuardService.card): who it is,
  * where it flies from and to, and where to look, with a compass pointing there. Plain views, as
  * the guard's overlay has no Compose; sized on Aerial's 960 x 540 canvas ([dp] is one of its dp).
  */
