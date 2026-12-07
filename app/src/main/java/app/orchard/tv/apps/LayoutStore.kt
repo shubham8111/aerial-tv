@@ -256,7 +256,6 @@ private object Defaults {
         "com.tcl.guard",                   // cleaner / "TV Manager"
         "com.tcl.magiconnectfree",
         "com.tcl.smartalexa",
-        "com.tcl.waterfall.overseas",      // TCL's channel feed
         "com.google.android.play.games",
         "com.google.android.videos",       // Google TV's film shop
     )

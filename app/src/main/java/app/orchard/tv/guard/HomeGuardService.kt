@@ -1758,6 +1758,14 @@ class HomeGuardService : AccessibilityService() {
         }
         // Any key that is done: whatever it did to the volume (Control Center's slider) is in.
         if (event.action == KeyEvent.ACTION_UP) volumeSeen = volumeNow()
+        appKeyIntent(event)?.let { intent ->
+            // Both halves are taken, so the firmware's own handler never sees the key.
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                DiagLog.i("guard: app key ${event.keyCode} opens ${intent.`package`}")
+                runCatching { startActivity(intent) }.onFailure { Log.w(TAG, "could not open ${intent.`package`}", it) }
+            }
+            return true
+        }
         if (event.keyCode != KeyEvent.KEYCODE_HOME && !isStrayHome(event)) return false
         if (takeCecHome(event)) return true
         // A profile's filterHomeAlways takes Home with Aerial the default too: Coocaa starts its own
@@ -1817,6 +1825,17 @@ class HomeGuardService : AccessibilityService() {
      * layout leaves out, so it comes as UNKNOWN. Not from a keyboard with letters, where MOVE_HOME
      * is the key that moves the cursor to the start of the line.
      */
+    /**
+     * A remote's app button remapped to another app: [APP_KEYS]. Null when the key is not one, or
+     * its app is not installed, so the firmware keeps the button.
+     */
+    private fun appKeyIntent(event: KeyEvent): Intent? {
+        val pkg = APP_KEYS[event.keyCode] ?: return null
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg) ?: return null
+        return intent.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    }
+
     private fun isStrayHome(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_MOVE_HOME && event.keyCode != KeyEvent.KEYCODE_UNKNOWN) return false
         val stray = strayHome(event.keyCode, event.scanCode, event.device?.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC)
@@ -2639,6 +2658,12 @@ class HomeGuardService : AccessibilityService() {
     companion object {
         private const val TAG = "AerialGuard"
         private const val BRING_BACK_REQUEST = 933
+        /**
+         * Remote app buttons opening a different app, by key code. TCL G10 (Android 14): the Sony
+         * LIV button is key code 4166 (scan code 240); com.tcl.partnercustomizer would open Sony
+         * LIV or its Play Store page. Here it opens Airtel Xstream instead.
+         */
+        private val APP_KEYS = mapOf(4166 to "tv.airtel.xstream.tvapp")
         private const val BOOT_WINDOW_MS = 3 * 60 * 1000L
 
         /** How recently the stock launcher must have come up for a new process to count as stopped over it (issue #1276). */

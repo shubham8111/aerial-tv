@@ -40,6 +40,14 @@ class LayoutStoreTest {
     /** A store whose first arrangement is [installed] in label order (a, b, c, d). */
     private fun store() = LayoutStore(context).also { it.home() }
 
+    @Test fun freshHomeHidesTclExtras() {
+        val tcl = app("com.tcl.magiconnectfree")
+        val s = LayoutStore(context)
+        val arranged = s.arrange(installed + tcl, ::folderTile)
+        assertEquals(listOf("com.tcl.magiconnectfree"), arranged.hidden.map { it.key })
+        assertEquals(false, "com.tcl.magiconnectfree" in arranged.home.map { it.key })
+    }
+
     @Test fun moveForwardTakesTheTargetsSlot() {
         val s = store()
         s.move("test.a", "test.c")

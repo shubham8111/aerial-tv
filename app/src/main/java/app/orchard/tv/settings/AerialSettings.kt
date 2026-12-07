@@ -156,6 +156,9 @@ object AerialSettings {
     /** The date and weather over a big clock above the top row, instead of one small line in the corner. */
     var largeClock by mutableStateOf(false); private set
 
+    /** The owner's name, for the large clock's greeting ("Good evening, Name"); empty for none. Set over ADB. */
+    var ownerName by mutableStateOf(""); private set
+
     /**
      * How often "My Photos, in turn" moves to the next photo, in minutes; a day (1440) unless the
      * owner chose shorter, for a home that wants Home to be a slideshow (issue #1314).
@@ -254,6 +257,7 @@ object AerialSettings {
         chosenColumns = prefs.getInt("home_columns", DEFAULT_HOME_COLUMNS).takeIf { it in HOME_COLUMNS } ?: DEFAULT_HOME_COLUMNS
         clockRight = prefs.getBoolean("clock_right", false)
         largeClock = prefs.getBoolean("large_clock", false)
+        ownerName = prefs.getString("owner_name", null).orEmpty()
         clockHours = ClockHours.of(prefs.getString("clock_hours", null))
         homeLocked = prefs.getBoolean("home_locked", false)
         photoMinutes = prefs.getInt("photo_minutes", DAY_MINUTES).takeIf { it in PHOTO_MINUTES } ?: DAY_MINUTES
@@ -347,6 +351,11 @@ object AerialSettings {
     fun chooseClockRight(on: Boolean) {
         clockRight = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("clock_right", on) }
+    }
+
+    fun chooseOwnerName(name: String) {
+        ownerName = name.trim().take(24)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("owner_name", ownerName) }
     }
 
     fun chooseLargeClock(on: Boolean) {

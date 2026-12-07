@@ -28,6 +28,25 @@ object AerialSet {
     private fun ids(context: Context): List<String> =
         prefs(context).getString("films", null)?.split(',')?.filter { it.isNotEmpty() }.orEmpty()
 
+    /**
+     * The films new ones are drawn from: those named with ConfigReceiver's aerial_pool (ids), or
+     * all of them when none is set or none of those named is known.
+     */
+    fun pool(context: Context): List<Aerial> {
+        val all = Aerials.all(context)
+        val named = prefs(context).getString("pool", null)?.split(',')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+        return all.filter { it.id in named }.ifEmpty { all }
+    }
+
+    /** Sets [pool]; the kept films and the next new one outside it go, so the next film is from it. */
+    @Synchronized
+    fun choosePool(context: Context, ids: List<String>) {
+        prefs(context).edit { putString("pool", ids.joinToString(",")) }
+        val inPool = pool(context).map { it.id }.toSet()
+        save(context, ids(context).filter { it in inPool })
+        if (prefs(context).getString("next", null) !in inPool) prefs(context).edit { remove("next") }
+    }
+
     private fun save(context: Context, ids: List<String>, day: String? = null) = prefs(context).edit {
         putString("films", ids.joinToString(","))
         if (day != null) putString("day", day)
@@ -39,7 +58,8 @@ object AerialSet {
         val all = Aerials.all(context)
         val known = ids(context).mapNotNull { id -> all.firstOrNull { it.id == id } }
         if (known.isNotEmpty()) return known
-        val first = runCatching { Wallpapers.liveSpot() }.getOrNull()?.first?.let { id -> all.firstOrNull { it.id == id } } ?: all.random()
+        val pool = pool(context)
+        val first = runCatching { Wallpapers.liveSpot() }.getOrNull()?.first?.let { id -> pool.firstOrNull { it.id == id } } ?: pool.random()
         save(context, listOf(first.id), today())
         return listOf(first)
     }
@@ -53,7 +73,7 @@ object AerialSet {
         var set = films(context)
         val all = Aerials.all(context)
         if (current != null && set.none { it.id == current }) {
-            all.firstOrNull { it.id == current }?.let { film ->
+            pool(context).firstOrNull { it.id == current }?.let { film ->
                 set = (listOf(film) + set).take(MAX)
                 save(context, set.map { it.id })
             }
@@ -65,7 +85,7 @@ object AerialSet {
     /** The film a new day brings in, chosen ahead so the screensaver's start can be fetched first. */
     @Synchronized
     fun nextNew(context: Context): Aerial {
-        val all = Aerials.all(context)
+        val all = pool(context)
         prefs(context).getString("next", null)?.let { id -> all.firstOrNull { it.id == id } }?.let { return it }
         val kept = ids(context).toSet()
         val film = all.filter { it.id !in kept }.randomOrNull() ?: all.random()

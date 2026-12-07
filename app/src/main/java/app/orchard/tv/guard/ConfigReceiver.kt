@@ -3,6 +3,7 @@ package app.orchard.tv.guard
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import app.orchard.tv.apps.AppCatalog
 import app.orchard.tv.apps.TileSheet
 import app.orchard.tv.settings.AerialSettings
 import app.orchard.tv.settings.Restricted
@@ -59,6 +60,47 @@ class ConfigReceiver : BroadcastReceiver() {
             }
             resultData = "exporting $name"
             return
+        }
+        // ... --es hide_apps 'pkg1,pkg2'   (hide apps on Home, as its Hide does; --es unhide_apps the
+        // same back). Goes through the Home that is showing, so Aerial must have loaded Home.
+        // ... --es owner_name 'Name'       (the large clock's greeting: "Good evening, Name"; '' for none)
+        // ... --ez large_clock true        (date, time and weather large over the top row)
+        intent.getStringExtra("owner_name")?.let { AerialSettings.chooseOwnerName(it); resultData = "owner_name=${AerialSettings.ownerName}" }
+        if (intent.hasExtra("large_clock")) AerialSettings.chooseLargeClock(intent.getBooleanExtra("large_clock", false))
+        // ... --es home_order 'pkg1,pkg2,...'  (these tiles first, in this order; the rest keep theirs after)
+        intent.getStringExtra("home_order")?.let { list ->
+            val ops = AppCatalog.layout
+            if (ops == null) { resultData = "Home not loaded yet"; return }
+            val keys = list.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            var slot = 0
+            for (key in keys) {
+                val home = AppCatalog.home.map { it.key }
+                if (key !in home) continue
+                home.getOrNull(slot)?.takeIf { it != key }?.let { ops.move(key, it) }
+                slot++
+            }
+            resultData = "home: " + AppCatalog.home.joinToString(",") { it.key }
+        }
+        // ... --es pin_source <id>  /  --es unpin_source <id>   (a TV input's tile on Home; ids from list_sources)
+        for ((extra, pinned) in listOf("pin_source" to true, "unpin_source" to false)) {
+            val id = intent.getStringExtra(extra) ?: continue
+            val pin = AppCatalog.pinSource
+            if (pin == null || AppCatalog.sources.none { it.id == id }) { resultData = "no input $id (or Home not loaded)"; return }
+            pin(id, pinned)
+            resultData = "$extra=$id"
+        }
+        // ... --es aerial_pool 'id1,id2,...'   (the aerial films new ones are drawn from; '' for all)
+        intent.getStringExtra("aerial_pool")?.let { list ->
+            app.orchard.tv.wallpaper.AerialSet.choosePool(context, list.split(',').map { it.trim() }.filter { it.isNotEmpty() })
+            resultData = "aerial_pool: ${app.orchard.tv.wallpaper.AerialSet.pool(context).size} films"
+            return
+        }
+        for ((extra, hide) in listOf("hide_apps" to true, "unhide_apps" to false)) {
+            val keys = intent.getStringExtra(extra)?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: continue
+            val ops = AppCatalog.layout
+            if (ops == null) { resultData = "Home not loaded yet"; return }
+            keys.forEach { if (hide) ops.hide(it) else ops.unhide(it) }
+            resultData = "${if (hide) "hidden" else "shown"}: ${keys.joinToString(",")}"
         }
         // ... --es device_profile '{"hidden":[8],"labels":{"6":"HDMI 2"},"xiaomiSources":{"6":24}}'
         //                                 (this TV's own corrections, see DeviceProfile; replaces

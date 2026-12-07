@@ -674,6 +674,13 @@ fun ShelfClock(
         compositingStrategy = CompositingStrategy.ModulateAlpha
     }
     Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+        AerialSettings.ownerName.takeIf { it.isNotEmpty() }?.let { name ->
+            BasicText(
+                "${greeting(now)}, $name",
+                style = Type.ClockDate.copy(shadow = shadow),
+                modifier = aside.padding(bottom = 14.dp).capBox(Type.ClockDate.fontSize),
+            )
+        }
         // On a TV set to Chinese, the Chinese calendar's date follows, as on the iPhone's lock screen.
         val lunar = if (Locale.getDefault().language == "zh") Lunar.text(now.toLocalDate()) else null
         BasicText(
@@ -711,6 +718,9 @@ fun ShelfClock(
                     },
                     style = Type.ClockDetail.copy(shadow = shadow),
                 )
+                val moon = MoonPhase.at(atMs)
+                MoonIcon(moon, 18.dp, Modifier.padding(start = 18.dp, end = 7.dp))
+                BasicText(moon.name, style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow))
             }
         }
     }
@@ -978,4 +988,12 @@ private fun BatteryBadge(battery: Battery, fg: Color) {
             )
         }
     }
+}
+
+/** "Good morning" and the rest, by the hour, for the large clock's greeting. */
+private fun greeting(now: LocalDateTime): String = when (now.hour) {
+    in 5..11 -> "Good morning"
+    in 12..16 -> "Good afternoon"
+    in 17..21 -> "Good evening"
+    else -> "Good night"
 }
