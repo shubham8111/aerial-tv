@@ -183,7 +183,8 @@ internal object SkyHills {
             // The light from where the Sun is in the picture (projected past the edges if need be).
             val mx = x(moon.az, moon.alt); val my = y(moon.alt)
             val sx = x(sun.az); val sy = y(sun.alt)
-            val light = Math.toDegrees(atan2((sy - my).toDouble(), (sx - mx).toDouble())).toFloat()
+            // In pixels: across is 16/9 of down, as for the meteors.
+            val light = Math.toDegrees(atan2((sy - my).toDouble(), ((sx - mx) * ASPECT).toDouble())).toFloat()
             // Pale by day, full at night.
             MoonDisc(mx, my, 0.024f, moon.lit, light, 0.45f + 0.55f * dusk)
         } else null

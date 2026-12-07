@@ -121,6 +121,7 @@ import app.orchard.tv.info.InfoLines
 import app.orchard.tv.sky.SkyEvent
 import app.orchard.tv.sky.SkyEvents
 import app.orchard.tv.sky.Tonight
+import app.orchard.tv.sky.HappeningKind
 import app.orchard.tv.sky.UpcomingText
 import app.orchard.tv.wallpaper.SkyHills
 import app.orchard.tv.weather.Weather
@@ -744,9 +745,12 @@ fun ShelfClock(
                 val (lat, lon) = SkyHills.place(skyMs)
                 val skyTime = DateTimeFormatter.ofPattern(if (twelve) "h:mm a" else "H:mm")
                 val zone = ZoneId.systemDefault()
-                Tonight.text(context, Tonight.at(skyMs, lat, lon), cloud) { it.format(skyTime) }
-                    // Nothing tonight: what is coming, within two weeks (or tonight's pairing or eclipse).
-                    ?: UpcomingText.pick(skyMs, lat, lon, zone)?.let { UpcomingText.text(context, it, skyMs, zone) { t -> t.format(skyTime) } }
+                val next = UpcomingText.pick(skyMs, lat, lon, zone)
+                fun nextText() = next?.let { UpcomingText.text(context, it, skyMs, zone) { t -> t.format(skyTime) } }
+                // Tonight's own event (an eclipse, a pairing, the full moon) before the planets that
+                // are up most nights; a shower's peak is Tonight's, which also says where and the cloud.
+                if (next != null && next.kind != HappeningKind.Shower && UpcomingText.isTonight(next.timeMs, skyMs, zone)) nextText()
+                else Tonight.text(context, Tonight.at(skyMs, lat, lon), cloud) { it.format(skyTime) } ?: nextText()
             }
         }
         val sky = event?.let { Tonight.eventText(context, it) } ?: tonight

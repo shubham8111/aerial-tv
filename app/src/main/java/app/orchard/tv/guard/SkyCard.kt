@@ -229,8 +229,10 @@ internal object SkyCard {
 
         override fun onDraw(c: Canvas) {
             val w = width.toFloat()
-            val top = fromCode ?: from.orEmpty()
-            val end = toCode ?: to.orEmpty()
+            // A city in place of a missing code is cut to its share of the row.
+            fun fit(s: String) = TextUtils.ellipsize(s, android.text.TextPaint(code), w * 0.42f, TextUtils.TruncateAt.END).toString()
+            val top = fromCode ?: fit(from.orEmpty())
+            val end = toCode ?: fit(to.orEmpty())
             val base = 20 * dp
             code.textAlign = Paint.Align.LEFT
             c.drawText(top, 0f, base, code)

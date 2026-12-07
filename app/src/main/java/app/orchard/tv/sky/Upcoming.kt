@@ -132,7 +132,10 @@ object Upcoming {
         val pairs = ArrayList<Pair<Astro.Planet?, Astro.Planet>>()
         for (p in planets) pairs += null to p
         for (i in planets.indices) for (j in i + 1 until planets.size) pairs += planets[i] to planets[j]
-        val times = LongArray(((toMs - fromMs) / step).toInt() + 3) { fromMs + (it - 1) * step }
+        // Closest approaches from half a day either side: the time to look (look()) can be up to 12 h
+        // from it, and it is that time which must fall in the window.
+        val scanFrom = fromMs - 12 * HOUR
+        val times = LongArray(((toMs + 12 * HOUR - scanFrom) / step).toInt() + 3) { scanFrom + (it - 1) * step }
         for ((a, b) in pairs) {
             val limit = if (a == null) MOON_CONJUNCTION_DEG else PLANET_CONJUNCTION_DEG
             val seps = DoubleArray(times.size) { separation(a, b, times[it]) }
@@ -147,8 +150,8 @@ object Upcoming {
                     if (separation(a, b, m1) < separation(a, b, m2)) hi = m2 else lo = m1
                 }
                 val tc = (lo + hi) / 2
-                if (tc !in fromMs..toMs || separation(a, b, tc) > limit) continue
-                look(a, b, tc, lat, lon)?.let { out += it }
+                if (separation(a, b, tc) > limit) continue
+                look(a, b, tc, lat, lon)?.takeIf { it.timeMs in fromMs..toMs }?.let { out += it }
             }
         }
     }

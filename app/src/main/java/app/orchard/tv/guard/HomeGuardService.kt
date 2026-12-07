@@ -1514,6 +1514,9 @@ class HomeGuardService : AccessibilityService() {
         handler.removeCallbacks(refreshHomesAfterPackageChange)
         handler.removeCallbacks(removeBanner)
         removeBanner.run()
+        // A card still up goes now, not with its fade (the handler's callbacks are dropped below).
+        handler.removeCallbacks(removeCard)
+        cardView?.let { v -> cardView = null; runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }
         runCatching { unregisterReceiver(packageChanges) }
         runCatching { unregisterReceiver(screenOn) }
         runCatching { unregisterReceiver(dangbeiShutdown) }

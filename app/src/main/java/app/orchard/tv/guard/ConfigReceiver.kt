@@ -275,7 +275,9 @@ class ConfigReceiver : BroadcastReceiver() {
         //     --es sky_event clear
         //                                 (sent by the owner's Raspberry Pi, which watches ADS-B and the
         //                                 ISS: a line under the clock until ttl seconds pass; a notable
-        //                                 one also as a banner over the app in front, one per 10 minutes)
+        //                                 one also as a card over the app in front: a plane one per 10 minutes
+        //                                 (3 for a very low one), the ISS each time the Pi says notable,
+        //                                 which it does twice a pass: 5 minutes before and overhead)
         intent.getStringExtra("sky_event")?.let { kind ->
             val until = System.currentTimeMillis() + intent.getIntExtra("ttl", 60).coerceIn(5, 3600) * 1000L
             val bearing = intent.getFloatExtra("bearing", 0f).toDouble()
@@ -343,10 +345,14 @@ class ConfigReceiver : BroadcastReceiver() {
         intent.getStringExtra("sky_at")?.let { at ->
             Wallpapers.init(context)
             // "HH:mm" today, or "yyyy-MM-ddTHH:mm" another day (a shower's night, a moonlit one).
-            app.orchard.tv.wallpaper.SkyHills.pinnedMs = at.takeIf { it.isNotBlank() }?.let {
-                (if ('T' in it) java.time.LocalDateTime.parse(it) else java.time.LocalDate.now().atTime(java.time.LocalTime.parse(it)))
-                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            // A time it cannot read changes nothing (and must not throw: this runs in Aerial's process).
+            val pinned = at.takeIf { it.isNotBlank() }?.let {
+                runCatching {
+                    (if ('T' in it) java.time.LocalDateTime.parse(it) else java.time.LocalDate.now().atTime(java.time.LocalTime.parse(it)))
+                        .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                }.getOrElse { resultData = "sky_at: not a time: $at (HH:mm or yyyy-MM-ddTHH:mm)"; return }
             }
+            app.orchard.tv.wallpaper.SkyHills.pinnedMs = pinned
             Wallpapers.rotateIfDue()
             resultData = "sky_at=${at.ifBlank { "now" }}"
             return
