@@ -2374,8 +2374,8 @@ class HomeGuardService : AccessibilityService() {
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
-            x = (28 * screenDp).toInt()
-            y = (24 * screenDp).toInt()
+            x = (14 * screenDp).toInt()
+            y = (12 * screenDp).toInt()
         }
         view.alpha = 0f
         view.translationY = 12 * screenDp
