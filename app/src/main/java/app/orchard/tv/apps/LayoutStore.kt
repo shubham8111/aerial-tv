@@ -244,5 +244,20 @@ private object Defaults {
     fun hidden(installed: Set<String>): Set<String> = buildSet {
         // Xiaomi's own settings app covers everything AOSP settings does, and more.
         if ("com.xiaomi.mitv.settings" in installed) add("com.android.tv.settings")
+        // TCL Google TV (G10, Android 14): TCL's and Google's extras that have a TV launcher entry,
+        // hidden on a fresh Home; the Hidden page brings any of them back.
+        addAll(tclExtras.filter { it in installed })
     }
+
+    private val tclExtras = listOf(
+        "com.tcl.suspension",              // TCL's quick panel, also on the remote's own key
+        "com.tcl.t_solo",                  // Bluetooth "listen alone"
+        "com.tcl.dashboard",
+        "com.tcl.guard",                   // cleaner / "TV Manager"
+        "com.tcl.magiconnectfree",
+        "com.tcl.smartalexa",
+        "com.tcl.waterfall.overseas",      // TCL's channel feed
+        "com.google.android.play.games",
+        "com.google.android.videos",       // Google TV's film shop
+    )
 }

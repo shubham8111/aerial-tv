@@ -91,6 +91,9 @@ object Updates {
         started = true
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // A build without self-update (BuildConfig.SELF_UPDATE) has no checker: nothing is read
+        // from the website and no new version is ever offered.
+        if (!BuildConfig.SELF_UPDATE) return
         available = prefs.getString("latest", null)?.takeIf { newer(it, current) }
         checker = UpdateCheck(
             scope = scope,

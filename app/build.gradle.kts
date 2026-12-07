@@ -26,6 +26,9 @@ android {
         val diag = project.hasProperty("diag")
         buildConfigField("boolean", "DIAG", diag.toString())
         if (diag) versionNameSuffix = "-diag"
+        // `selfUpdate=false` (gradle.properties or -P): a build signed with another key, which
+        // the official releases could not update; it never looks for or offers one.
+        buildConfigField("boolean", "SELF_UPDATE", (findProperty("selfUpdate")?.toString() != "false").toString())
     }
 
     // A call newer than minSdk fails the release build (lintVital runs with assembleRelease):
