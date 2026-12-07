@@ -30,6 +30,8 @@ enum class WeatherKind { Clear, PartlyCloudy, Cloudy, Fog, Rain, Snow, Thunder }
 /** [high] and [low] are today's, shown under the large clock; null in a reading saved by an older version. */
 data class WeatherNow(
     val celsius: Int, val kind: WeatherKind, val day: Boolean, val high: Int? = null, val low: Int? = null,
+    /** Cloud cover tonight (20:00-04:00, or what is left of it), percent; null in older readings. */
+    val nightCloud: Int? = null,
     /** When it was read, in wall-clock millis. */
     val readAt: Long = 0L,
 )
@@ -63,6 +65,14 @@ object Weather {
 
     var now by mutableStateOf<WeatherNow?>(null); private set
 
+    /** Where the weather is for, latitude and longitude; null until known (or before [init]). */
+    fun coordinates(): Pair<Double, Double>? {
+        if (!started) return null
+        val lat = prefs.getFloat("lat", Float.NaN)
+        val lon = prefs.getFloat("lon", Float.NaN)
+        return if (lat.isNaN() || lon.isNaN()) null else lat.toDouble() to lon.toDouble()
+    }
+
     /** Where the weather is for, as a name to show; null until known. */
     var place by mutableStateOf<String?>(null); private set
 
@@ -90,6 +100,7 @@ object Weather {
                 prefs.getInt("celsius", 0), kind, prefs.getBoolean("day", true),
                 high = prefs.getInt("high", NONE).takeIf { it != NONE },
                 low = prefs.getInt("low", NONE).takeIf { it != NONE },
+                nightCloud = prefs.getInt("night_cloud", NONE).takeIf { it != NONE },
                 readAt = readAt,
             )
         }
@@ -187,6 +198,7 @@ object Weather {
                     putBoolean("day", reading.day)
                     putInt("high", reading.high ?: NONE)
                     putInt("low", reading.low ?: NONE)
+                    putInt("night_cloud", reading.nightCloud ?: NONE)
                 }
             }
         }
@@ -230,7 +242,7 @@ object Weather {
                 }
             }
         }
-        val json = JSONObject(get("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"))
+        val json = JSONObject(get("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&hourly=cloud_cover&forecast_days=2&timezone=auto"))
         val current = json.getJSONObject("current")
         val daily = json.optJSONObject("daily")
         fun today(key: String) = daily?.optJSONArray(key)?.optDouble(0)?.takeIf { !it.isNaN() }?.roundToInt()
@@ -240,6 +252,7 @@ object Weather {
             day = current.optInt("is_day", 1) == 1,
             high = today("temperature_2m_max"),
             low = today("temperature_2m_min"),
+            nightCloud = nightCloud(json.optJSONObject("hourly")),
         )
     }
 
@@ -248,6 +261,24 @@ object Weather {
      * pooled addresses in the wrong province (a Foshan, Guangdong line came out as Jiaxing,
      * Zhejiang), where ipwho.is names the city; both are keyless and answer over HTTPS.
      */
+    /**
+     * The mean cloud cover over tonight's dark hours, 20:00 to 04:00 local, from the hourly
+     * forecast (Open-Meteo gives local times with timezone=auto): what is left of them once the
+     * night has begun, and before 04:00 the rest of the night that is under way.
+     */
+    private fun nightCloud(hourly: JSONObject?): Int? {
+        val times = hourly?.optJSONArray("time") ?: return null
+        val cover = hourly.optJSONArray("cloud_cover") ?: return null
+        val now = java.time.LocalDateTime.now()
+        val evening = (if (now.hour < 4) now.toLocalDate().minusDays(1) else now.toLocalDate()).atTime(20, 0)
+        val values = (0 until minOf(times.length(), cover.length())).mapNotNull { i ->
+            val at = runCatching { java.time.LocalDateTime.parse(times.getString(i)) }.getOrNull() ?: return@mapNotNull null
+            val inNight = !at.isBefore(evening) && at.isBefore(evening.plusHours(8)) && !at.isBefore(now.withMinute(0))
+            if (inNight) cover.optDouble(i).takeIf { !it.isNaN() } else null
+        }
+        return values.takeIf { it.isNotEmpty() }?.average()?.roundToInt()
+    }
+
     private class Guess(val lat: Float, val lon: Float, val city: String?, val cn: Boolean)
 
     private fun locate(): Guess? {

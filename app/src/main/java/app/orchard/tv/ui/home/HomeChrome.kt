@@ -80,6 +80,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,13 @@ import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import app.orchard.tv.ui.components.diagLayer
+import app.orchard.tv.info.InfoLines
+import app.orchard.tv.sky.SkyEvent
+import app.orchard.tv.sky.SkyEvents
+import app.orchard.tv.sky.Tonight
+import app.orchard.tv.sky.HappeningKind
+import app.orchard.tv.sky.UpcomingText
+import app.orchard.tv.wallpaper.SkyHills
 import app.orchard.tv.weather.Weather
 import app.orchard.tv.weather.WeatherKind
 import app.orchard.tv.weather.WeatherNow
@@ -722,6 +730,46 @@ fun ShelfClock(
                 MoonIcon(moon, 18.dp, Modifier.padding(start = 18.dp, end = 7.dp))
                 BasicText(moon.name, style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow))
             }
+        }
+        // What is passing over the house (the Pi's sky_event), else what tonight's sky has.
+        val event = SkyEvents.shown(atMs)
+        val cloud = Weather.shown(atMs)?.nightCloud
+        // With AM/PM in 12-hour time: "after 10:00" alone could be either.
+        val twelve = twelveHour(context, AerialSettings.clockHours)
+        // The time ConfigReceiver's sky_at previews, if one is set.
+        val skyMs = SkyHills.pinnedMs ?: atMs
+        // Off the main thread: on a TV the scan of the coming fortnight takes tens of milliseconds.
+        // The last line stays up while the next is worked out.
+        val tonight by produceState<String?>(null, skyMs / 600_000L, cloud, twelve) {
+            value = withContext(Dispatchers.Default) {
+                val (lat, lon) = SkyHills.place(skyMs)
+                val skyTime = DateTimeFormatter.ofPattern(if (twelve) "h:mm a" else "H:mm")
+                val zone = ZoneId.systemDefault()
+                val next = UpcomingText.pick(skyMs, lat, lon, zone)
+                fun nextText() = next?.let { UpcomingText.text(context, it, skyMs, zone) { t -> t.format(skyTime) } }
+                // Tonight's own event (an eclipse, a pairing, the full moon) before the planets that
+                // are up most nights; a shower's peak is Tonight's, which also says where and the cloud.
+                if (next != null && next.kind != HappeningKind.Shower && UpcomingText.isTonight(next.timeMs, skyMs, zone)) nextText()
+                else Tonight.text(context, Tonight.at(skyMs, lat, lon), cloud) { it.format(skyTime) } ?: nextText()
+            }
+        }
+        val sky = event?.let { Tonight.eventText(context, it) } ?: tonight
+        if (sky != null) {
+            BasicText(
+                (if (event is SkyEvent.Plane) "\u2708\uFE0E  " else "\u2726  ") + sky,
+                style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow),
+                modifier = aside.padding(top = 14.dp).capBox(Type.ClockDetail.fontSize),
+            )
+        }
+        // The Pi's lines (live cricket and the like), newest first.
+        for (line in InfoLines.shown(atMs)) {
+            BasicText(
+                line.shown,
+                style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = aside.padding(top = 12.dp).capBox(Type.ClockDetail.fontSize),
+            )
         }
     }
 }

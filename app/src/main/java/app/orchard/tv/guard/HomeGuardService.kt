@@ -1514,6 +1514,9 @@ class HomeGuardService : AccessibilityService() {
         handler.removeCallbacks(refreshHomesAfterPackageChange)
         handler.removeCallbacks(removeBanner)
         removeBanner.run()
+        // A card still up goes now, not with its fade (the handler's callbacks are dropped below).
+        handler.removeCallbacks(removeCard)
+        cardView?.let { v -> cardView = null; runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }
         runCatching { unregisterReceiver(packageChanges) }
         runCatching { unregisterReceiver(screenOn) }
         runCatching { unregisterReceiver(dangbeiShutdown) }
@@ -1758,6 +1761,9 @@ class HomeGuardService : AccessibilityService() {
         }
         // Any key that is done: whatever it did to the volume (Control Center's slider) is in.
         if (event.action == KeyEvent.ACTION_UP) volumeSeen = volumeNow()
+        // A remote button switched off: both halves taken, so neither the firmware nor the app in
+        // front sees it.
+        if (event.keyCode in BLOCKED_KEYS && !fromGamepad(event)) return true
         appKeyIntent(event)?.let { intent ->
             // Both halves are taken, so the firmware's own handler never sees the key.
             if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
@@ -1831,10 +1837,15 @@ class HomeGuardService : AccessibilityService() {
      */
     private fun appKeyIntent(event: KeyEvent): Intent? {
         val pkg = APP_KEYS[event.keyCode] ?: return null
+        if (fromGamepad(event)) return null
         val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
             ?: packageManager.getLaunchIntentForPackage(pkg) ?: return null
         return intent.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
     }
+
+    /** 190 is also a gamepad's BUTTON_3: only remotes (keyboard/D-pad source) are remapped. */
+    private fun fromGamepad(event: KeyEvent): Boolean =
+        event.source and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD
 
     private fun isStrayHome(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_MOVE_HOME && event.keyCode != KeyEvent.KEYCODE_UNKNOWN) return false
@@ -2337,6 +2348,47 @@ class HomeGuardService : AccessibilityService() {
         if (allowed && pkg != packageName && isApp(pkg) && !visitStillOpening()) endStockVisit("$pkg in front")
     }
 
+    private var cardView: android.view.View? = null
+    private val removeCard = Runnable {
+        val v = cardView ?: return@Runnable
+        cardView = null
+        // Out as it came in, faster: then gone.
+        v.animate().alpha(0f).translationY(8 * resources.displayMetrics.widthPixels / 960f).setDuration(220)
+            .withEndAction { runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }.start()
+    }
+
+    /**
+     * A card ([SkyCard]) in the bottom right corner, over the app in front, for [CARD_MS]: drawn at
+     * [CARD_SCALE] of its design size, so it keeps clear of what is being watched.
+     */
+    private fun card(build: (dp: Float) -> android.view.View) {
+        val wm = getSystemService<android.view.WindowManager>() ?: return
+        handler.removeCallbacks(removeCard)
+        cardView?.let { old -> cardView = null; runCatching { wm.removeView(old) } }
+        val screenDp = resources.displayMetrics.widthPixels / 960f
+        val dp = screenDp * CARD_SCALE
+        val view = runCatching { build(dp) }.getOrElse { Log.w(TAG, "could not build a card", it); return }
+        @Suppress("InlinedApi")
+        val lp = android.view.WindowManager.LayoutParams(
+            (SkyCard.WIDTH_DP * dp).toInt(), android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+            x = (14 * screenDp).toInt()
+            y = (12 * screenDp).toInt()
+        }
+        view.alpha = 0f
+        view.translationY = 12 * screenDp
+        runCatching { wm.addView(view, lp); cardView = view }.onFailure { Log.w(TAG, "could not show a sky card", it); return }
+        // In once, eased like Aerial's own panels (Motion.EaseOut); nothing moves while it shows.
+        view.animate().alpha(1f).translationY(0f).setDuration(320)
+            .setInterpolator(android.view.animation.PathInterpolator(0.23f, 1f, 0.32f, 1f)).start()
+        handler.postDelayed(removeCard, CARD_MS)
+    }
+
     private var bannerView: android.view.View? = null
     private val removeBanner = Runnable {
         bannerView?.let { v -> runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }
@@ -2662,8 +2714,21 @@ class HomeGuardService : AccessibilityService() {
          * Remote app buttons opening a different app, by key code. TCL G10 (Android 14): the Sony
          * LIV button is key code 4166 (scan code 240); com.tcl.partnercustomizer would open Sony
          * LIV or its Play Store page. Here it opens Airtel Xstream instead.
+         *
+         * Netflix (4062), YouTube (190, KEYCODE_BUTTON_3) and Prime Video (4099) all come with scan
+         * code 240 too, told apart by HID usage (0x51, 0x57, 0x5f). The firmware sends them as GLOBAL_BUTTON to the Google TV launcher
+         * (launcherx's GlobalKeyListener_Receiver), which is disabled on this TV, so they did
+         * nothing ("TclShortCutKeyManager: sDownPressMap dont have behave"). Opened from here instead.
          */
-        private val APP_KEYS = mapOf(4166 to "tv.airtel.xstream.tvapp")
+        private val APP_KEYS = mapOf(
+            4166 to "tv.airtel.xstream.tvapp",
+            4062 to "com.netflix.ninja",
+            190 to "com.google.android.youtube.tv",
+            4099 to "com.amazon.amazonvideo.livingroom",
+        )
+
+        /** Remote buttons that do nothing, TCL G10: TCL Channel (4020) and the browser button (4159). */
+        private val BLOCKED_KEYS = setOf(4020, 4159)
         private const val BOOT_WINDOW_MS = 3 * 60 * 1000L
 
         /** How recently the stock launcher must have come up for a new process to count as stopped over it (issue #1276). */
@@ -2973,6 +3038,8 @@ class HomeGuardService : AccessibilityService() {
         /** TV services whose input switch shows the stock launcher on the way (Skyworth, #155). */
         private val SOURCE_SWITCHERS = setOf("com.tianci.tv")
         private const val BANNER_MS = 8_000L
+        private const val CARD_MS = 9_000L
+        private const val CARD_SCALE = 0.74f
         private const val VENDOR_HOME_PREFIX = "android.intent.category.HOME."
         private const val VENDOR_HOME_SUFFIX = "_HOME"
 
@@ -3112,6 +3179,23 @@ class HomeGuardService : AccessibilityService() {
          * drawn as the accessibility service's own overlay: no other permission is needed. False
          * where it cannot be (no guard, Android 5.0).
          */
+        /** [event]'s card over the app in front ([card]); false where it cannot be shown. */
+        fun showSkyCard(event: app.orchard.tv.sky.SkyEvent): Boolean {
+            val s = instance ?: return false
+            if (Build.VERSION.SDK_INT < 26) return false
+            s.handler.post { s.card { dp -> SkyCard.build(s, event, dp) } }
+            return true
+        }
+
+        /** A key moment's card from the Pi (a wicket, a result): [banner] split by [SkyCard.infoParts]. */
+        fun showInfoCard(mark: String?, banner: String, footer: String?): Boolean {
+            val s = instance ?: return false
+            if (Build.VERSION.SDK_INT < 26) return false
+            val (title, detail) = SkyCard.infoParts(banner)
+            s.handler.post { s.card { dp -> SkyCard.info(s, mark, title, detail, footer, dp) } }
+            return true
+        }
+
         fun showBanner(text: String): Boolean {
             val s = instance ?: return false
             if (Build.VERSION.SDK_INT < 22) return false
@@ -3262,6 +3346,9 @@ class HomeGuardService : AccessibilityService() {
         /** Whether Aerial's Home is resumed; set by MainActivity, in this same process. */
         @Volatile
         private var aerialResumed = false
+
+        /** Aerial's Home is in front (an over-app banner would only repeat what Home shows). */
+        val homeInFront: Boolean get() = aerialResumed
 
         /** When Aerial last came to the front, in uptime. */
         @Volatile

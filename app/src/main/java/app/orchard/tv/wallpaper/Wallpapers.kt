@@ -17,8 +17,10 @@ import app.orchard.tv.ui.components.UhdCanvas
 import app.orchard.tv.BuildConfig
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.settings.AerialSettings
+import app.orchard.tv.sky.SkyPlace
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.ui.home.fileFramesJam
+import app.orchard.tv.weather.Weather
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -96,6 +98,7 @@ object Wallpapers {
     const val VIDEOS = "videos:mine"
     const val VIDEO_PREFIX = "video:"
     const val SOURCE_PREFIX = "source:"
+    private const val SKY_ID = "grad:${Gradients.SKY_HILLS}"
     /** The picture under a TV input's, for the glass and while the input has nothing to show. */
     private const val SOURCE_PICTURE = "hills_night"
     private const val FOLLOW = "follow"
@@ -105,7 +108,7 @@ object Wallpapers {
     private const val SAME_SPOT_MS = 2_000L
 
     /** The built-ins Personalize offers, one or two of each family; the rest stay for whoever chose them. */
-    val FEATURED_BUILTINS = setOf("grad:hills_dawn", "grad:hills_night", "grad:dunes_gold", "grad:sea_sunset", "grad:waves_blue", "grad:aurora")
+    val FEATURED_BUILTINS = setOf("grad:${Gradients.SKY_HILLS}", "grad:hills_dawn", "grad:hills_night", "grad:dunes_gold", "grad:sea_sunset", "grad:waves_blue", "grad:aurora")
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -218,6 +221,8 @@ object Wallpapers {
             FOLLOW, "wallpaper" -> null
             else -> ScreensaverMode.of(key)
         }
+        SkyHills.locate = { Weather.coordinates() }
+        SkyPlace.load(context)
         rebuildList()
         loadBaked()
         rebuildBackdrop()
@@ -322,8 +327,14 @@ object Wallpapers {
      * and each minute while Home is in front.
      */
     fun rotateIfDue() {
-        if (!started || selectedId != ROTATE_PHOTOS || rotatedOn == photoSlot()) return
-        rebuildBackdrop()
+        if (!started) return
+        val due = when (selectedId) {
+            ROTATE_PHOTOS -> rotatedOn != photoSlot()
+            // "Hills, Through the Day": a new 15-minute step draws the sky again (its key has the step).
+            SKY_ID -> bakedKey?.contains("|${SkyHills.slot(SkyHills.now())}|") != true
+            else -> false
+        }
+        if (due) rebuildBackdrop()
     }
 
     // ---- pictures ----
@@ -437,7 +448,8 @@ object Wallpapers {
             WallpaperKind.Video -> videoPicture(id, 384, 216) ?: return Gradients.render(Gradients.presets.first(), 384, 216)
             else -> picture(wp, 384, 216)
         }
-        if (b != null) synchronized(thumbs) { if (version == pictureVersion) thumbs[id] = b }
+        // The sky's card is drawn for now each time, not kept.
+        if (b != null && id != SKY_ID) synchronized(thumbs) { if (version == pictureVersion) thumbs[id] = b }
         return b
     }
 
@@ -485,7 +497,7 @@ object Wallpapers {
             WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.lastModified() ?: 0L
             WallpaperKind.Live -> liveFrame.lastModified()
             WallpaperKind.Video -> if (videoFrameIsOf(wp.id)) videoFrame.lastModified() else 0L
-            else -> 0L
+            else -> if (wp.id == SKY_ID) SkyHills.slot(SkyHills.now()) else 0L
         }
         // "clear": a film's picture baked unshaded, not one kept from when it was shaded.
         val film = if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video) "|clear" else ""
