@@ -74,4 +74,17 @@ class AstroTest {
         val t = Tonight.at(at(2026, 12, 7, 21, 0), lat, lon, ist)
         assertNull(t.shower)
     }
+
+    @Test
+    fun sunriseAndSunsetAreTheAlmanacs() {
+        // Bengaluru (12.97 N, 77.59 E), 2026-12-08: sunrise about 06:29 IST, sunset about 17:55.
+        val bl = 12.9716; val bo = 77.5946
+        val noon = at(2026, 12, 8, 12, 0)
+        val set = Astro.nextSun(noon, bl, bo, rising = false)!!
+        val rise = Astro.nextSun(at(2026, 12, 8, 0, 0), bl, bo, rising = true)!!
+        assertEquals(at(2026, 12, 8, 17, 55).toDouble(), set.toDouble(), 4 * 60_000.0)
+        assertEquals(at(2026, 12, 8, 6, 29).toDouble(), rise.toDouble(), 4 * 60_000.0)
+        // After sunset, the next rise is the next morning's.
+        assertTrue(Astro.nextSun(set + 60_000, bl, bo, rising = true)!! > at(2026, 12, 9, 6, 0))
+    }
 }

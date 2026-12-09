@@ -162,6 +162,33 @@ object Astro {
         return SunPos(alt + refract(alt), az, ha)
     }
 
+    /**
+     * The next sunrise ([rising]) or sunset after [fromMs], to the second; null if there is none in
+     * the next 26 hours (polar day or night). The Sun's centre 0.27° under the horizon as seen, with
+     * refraction ([sun] has it): its upper edge on the horizon, as almanacs give it.
+     */
+    fun nextSun(fromMs: Long, lat: Double, lon: Double, rising: Boolean): Long? {
+        fun f(t: Long) = sun(t, lat, lon).alt + 0.27
+        val step = 10 * 60_000L
+        var t = fromMs
+        var prev = f(t)
+        while (t < fromMs + 26 * 3_600_000L) {
+            val next = f(t + step)
+            if (if (rising) prev < 0 && next >= 0 else prev >= 0 && next < 0) {
+                var lo = t
+                var hi = t + step
+                while (hi - lo > 1000) {
+                    val mid = (lo + hi) / 2
+                    if ((f(mid) < 0) == rising) lo = mid else hi = mid
+                }
+                return hi
+            }
+            prev = next
+            t += step
+        }
+        return null
+    }
+
     class Body(val alt: Double, val az: Double)
     class MoonPos(val alt: Double, val az: Double, val lit: Double, val waxing: Boolean)
 

@@ -1772,6 +1772,13 @@ class HomeGuardService : AccessibilityService() {
             }
             return true
         }
+        settingsKeyIntent(event)?.let { intent ->
+            if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                DiagLog.i("guard: settings key opens ${intent.component ?: intent.action}")
+                runCatching { startActivity(intent) }.onFailure { Log.w(TAG, "could not open settings", it) }
+            }
+            return true
+        }
         if (event.keyCode != KeyEvent.KEYCODE_HOME && !isStrayHome(event)) return false
         if (takeCecHome(event)) return true
         // A profile's filterHomeAlways takes Home with Aerial the default too: Coocaa starts its own
@@ -1841,6 +1848,23 @@ class HomeGuardService : AccessibilityService() {
         val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
             ?: packageManager.getLaunchIntentForPackage(pkg) ?: return null
         return intent.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    }
+
+    /**
+     * The remote's settings key, where the panel it opens is gone. TCL G10 (Android 14): the gear
+     * key comes as KEYCODE_NOTIFICATION, which SystemUI's TvNotificationPanel answers by starting
+     * whatever handles TOGGLE_NOTIFICATION_HANDLER_PANEL: Google TV's launcherx dashboard. With
+     * launcherx disabled nothing resolves ("Could not resolve activityInfo"), so the key did nothing.
+     * Detected by that, so a TV with its panel keeps it; left alone behind the parental PIN.
+     */
+    private fun settingsKeyIntent(event: KeyEvent): Intent? {
+        if (event.keyCode != KeyEvent.KEYCODE_NOTIFICATION || fromGamepad(event)) return null
+        if (AerialSettings.locked) return null
+        val panel = Intent(NOTIFICATION_PANEL_ACTION)
+        if (runCatching { packageManager.resolveActivity(panel, 0) }.getOrNull() != null) return null
+        val settings = Intent(SystemProbe.settingsIntent(this)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Konka's settings are a service: the key is left to the firmware there.
+        return settings.takeIf { runCatching { packageManager.resolveActivity(it, 0) }.getOrNull() != null }
     }
 
     /** 190 is also a gamepad's BUTTON_3: only remotes (keyboard/D-pad source) are remapped. */
@@ -2352,21 +2376,24 @@ class HomeGuardService : AccessibilityService() {
     private val removeCard = Runnable {
         val v = cardView ?: return@Runnable
         cardView = null
-        // Out as it came in, faster: then gone.
-        v.animate().alpha(0f).translationY(8 * resources.displayMetrics.widthPixels / 960f).setDuration(220)
+        // Out as it came in (towards its edge of the screen), faster: then gone.
+        val away = if (AerialSettings.cardCorner.top) -8f else 8f
+        v.animate().alpha(0f).translationY(away * resources.displayMetrics.widthPixels / 960f).setDuration(220)
             .withEndAction { runCatching { getSystemService<android.view.WindowManager>()?.removeView(v) } }.start()
     }
 
     /**
-     * A card ([SkyCard]) in the bottom right corner, over the app in front, for [CARD_MS]: drawn at
-     * [CARD_SCALE] of its design size, so it keeps clear of what is being watched.
+     * A card ([SkyCard]) in Personalize's corner (bottom right unless chosen), over the app in front,
+     * for [CARD_MS]: drawn at its chosen share of its design size (74% unless chosen), so it keeps
+     * clear of what is being watched.
      */
     private fun card(build: (dp: Float) -> android.view.View) {
         val wm = getSystemService<android.view.WindowManager>() ?: return
         handler.removeCallbacks(removeCard)
         cardView?.let { old -> cardView = null; runCatching { wm.removeView(old) } }
         val screenDp = resources.displayMetrics.widthPixels / 960f
-        val dp = screenDp * CARD_SCALE
+        val corner = AerialSettings.cardCorner
+        val dp = screenDp * AerialSettings.cardSize.scale
         val view = runCatching { build(dp) }.getOrElse { Log.w(TAG, "could not build a card", it); return }
         @Suppress("InlinedApi")
         val lp = android.view.WindowManager.LayoutParams(
@@ -2376,12 +2403,14 @@ class HomeGuardService : AccessibilityService() {
                 android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.END
+            gravity = (if (corner.top) android.view.Gravity.TOP else android.view.Gravity.BOTTOM) or
+                (if (corner.left) android.view.Gravity.START else android.view.Gravity.END)
             x = (14 * screenDp).toInt()
             y = (12 * screenDp).toInt()
         }
         view.alpha = 0f
-        view.translationY = 12 * screenDp
+        // From its edge of the screen: up from below at the bottom, down from above at the top.
+        view.translationY = (if (corner.top) -12 else 12) * screenDp
         runCatching { wm.addView(view, lp); cardView = view }.onFailure { Log.w(TAG, "could not show a sky card", it); return }
         // In once, eased like Aerial's own panels (Motion.EaseOut); nothing moves while it shows.
         view.animate().alpha(1f).translationY(0f).setDuration(320)
@@ -2727,6 +2756,8 @@ class HomeGuardService : AccessibilityService() {
             4099 to "com.amazon.amazonvideo.livingroom",
         )
 
+        private const val NOTIFICATION_PANEL_ACTION = "android.app.action.TOGGLE_NOTIFICATION_HANDLER_PANEL"
+
         /** Remote buttons that do nothing, TCL G10: TCL Channel (4020) and the browser button (4159). */
         private val BLOCKED_KEYS = setOf(4020, 4159)
         private const val BOOT_WINDOW_MS = 3 * 60 * 1000L
@@ -3039,7 +3070,6 @@ class HomeGuardService : AccessibilityService() {
         private val SOURCE_SWITCHERS = setOf("com.tianci.tv")
         private const val BANNER_MS = 8_000L
         private const val CARD_MS = 9_000L
-        private const val CARD_SCALE = 0.74f
         private const val VENDOR_HOME_PREFIX = "android.intent.category.HOME."
         private const val VENDOR_HOME_SUFFIX = "_HOME"
 
@@ -3174,11 +3204,6 @@ class HomeGuardService : AccessibilityService() {
             return true
         }
 
-        /**
-         * A line at the top of the screen over whatever app is in front (Kids mode's warnings),
-         * drawn as the accessibility service's own overlay: no other permission is needed. False
-         * where it cannot be (no guard, Android 5.0).
-         */
         /** [event]'s card over the app in front ([card]); false where it cannot be shown. */
         fun showSkyCard(event: app.orchard.tv.sky.SkyEvent): Boolean {
             val s = instance ?: return false
@@ -3196,6 +3221,20 @@ class HomeGuardService : AccessibilityService() {
             return true
         }
 
+        /** Takes away the card over apps now, if one shows (its settings were turned off). */
+        fun hideCard() {
+            val s = instance ?: return
+            s.handler.post { s.handler.removeCallbacks(s.removeCard); s.removeCard.run() }
+        }
+
+        /** Whether cards over apps can be drawn here: Android 8 and later, the plain banner before. */
+        val canShowCards: Boolean get() = Build.VERSION.SDK_INT >= 26
+
+        /**
+         * A line at the top of the screen over whatever app is in front (Kids mode's warnings),
+         * drawn as the accessibility service's own overlay: no other permission is needed. False
+         * where it cannot be (no guard, Android 5.0).
+         */
         fun showBanner(text: String): Boolean {
             val s = instance ?: return false
             if (Build.VERSION.SDK_INT < 22) return false

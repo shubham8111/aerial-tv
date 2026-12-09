@@ -124,6 +124,7 @@ import app.orchard.tv.sky.Tonight
 import app.orchard.tv.sky.HappeningKind
 import app.orchard.tv.sky.UpcomingText
 import app.orchard.tv.wallpaper.SkyHills
+import app.orchard.tv.sky.Astro
 import app.orchard.tv.weather.Weather
 import app.orchard.tv.weather.WeatherKind
 import app.orchard.tv.weather.WeatherNow
@@ -658,7 +659,12 @@ fun ShelfClock(
     saving: Boolean = false,
     /** The screensaver is carrying Home's wallpaper on: the date and weather go before the time moves. */
     away: Boolean = false,
+    /** Each line's box in the window as laid out, by a name for the line (Home's, for the sky's names). */
+    onLine: ((String, androidx.compose.ui.geometry.Rect, IntSize) -> Unit)? = null,
 ) {
+    fun Modifier.line(key: String) = if (onLine == null) this else onGloballyPositioned { c ->
+        onLine(key, c.boundsInRoot(), c.findRootCoordinates().size)
+    }
     val drift = heldDrift(saving, now)
     val shadow = Shadow(Color.Black.copy(alpha = 0.28f), Offset(0f, 2f), blurRadius = 18f)
     // The Chinese calendar's date and the weather's details in white too, only lighter in weight:
@@ -686,7 +692,7 @@ fun ShelfClock(
             BasicText(
                 "${greeting(now)}, $name",
                 style = Type.ClockDate.copy(shadow = shadow),
-                modifier = aside.padding(bottom = 14.dp).capBox(Type.ClockDate.fontSize),
+                modifier = aside.padding(bottom = 14.dp).capBox(Type.ClockDate.fontSize).line("1greeting"),
             )
         }
         // On a TV set to Chinese, the Chinese calendar's date follows, as on the iPhone's lock screen.
@@ -697,7 +703,7 @@ fun ShelfClock(
                 if (lunar != null) withStyle(second) { append("  $lunar") }
             },
             style = Type.ClockDate.copy(shadow = shadow),
-            modifier = aside.capBox(Type.ClockDate.fontSize),
+            modifier = aside.capBox(Type.ClockDate.fontSize).line("2date"),
         )
         val context = LocalContext.current
         val softDigits = remember { DiagLog.softClock(context) }
@@ -708,6 +714,7 @@ fun ShelfClock(
             modifier = Modifier.padding(top = 16.dp)
                 .toSaverClock(toSaver, Type.Clock.fontSize, 0.dp, drift)
                 .capBox(Type.Clock.fontSize)
+                .line("3time")
                 .then(if (softDigits) Modifier.softwareText({ timeLayout }, toSaver) else Modifier),
             onTextLayout = { timeLayout = it },
         )
@@ -717,7 +724,7 @@ fun ShelfClock(
             val range = if (w.high != null && w.low != null) stringResource(R.string.weather_high_low, w.high, w.low) else null
             val age = Weather.hoursOld(w, atMs)?.let { stringResource(R.string.weather_hours_ago, it) }
             val detail = listOfNotNull(place, stringResource(conditionName(w.kind)), range, age).joinToString(" · ")
-            Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize), verticalAlignment = Alignment.CenterVertically) {
+            Row(aside.padding(top = 18.dp).capBox(Type.ClockDetail.fontSize).line("4weather"), verticalAlignment = Alignment.CenterVertically) {
                 GlyphIcon(glyphFor(w), Color.White, 18.dp, Modifier.padding(end = 7.dp))
                 BasicText(
                     buildAnnotatedString {
@@ -729,10 +736,19 @@ fun ShelfClock(
                 val moon = MoonPhase.at(atMs)
                 MoonIcon(moon, 18.dp, Modifier.padding(start = 18.dp, end = 7.dp))
                 BasicText(moon.name, style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow))
+                sunText(context, atMs)?.takeIf { AerialSettings.sunTimes }?.let { sun ->
+                    BasicText("  ·  $sun", style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow))
+                }
             }
         }
-        // What is passing over the house (the Pi's sky_event), else what tonight's sky has.
-        val event = SkyEvents.shown(atMs)
+        // What is passing over the house (the Pi's sky_event), else what tonight's sky has, less what
+        // "Hills, Through the Day" draws in its sky with its name (SkyHills): what is up is shown there.
+        // Planes and satellites stay in words: nothing moves on Home (the owner, 2026-12-08).
+        // Personalize: the home server's events go with its switch (ConfigReceiver drops new ones, and
+        // turning it off clears the last); tonight's line with "Tonight's sky"; names with "Names in the sky".
+        val event = SkyEvents.shown(atMs)?.takeIf { AerialSettings.homeServer }
+        val skyOn = AerialSettings.skyLine
+        val skyDrawn = Wallpapers.showsSky && AerialSettings.skyNames
         val cloud = Weather.shown(atMs)?.nightCloud
         // With AM/PM in 12-hour time: "after 10:00" alone could be either.
         val twelve = twelveHour(context, AerialSettings.clockHours)
@@ -740,7 +756,8 @@ fun ShelfClock(
         val skyMs = SkyHills.pinnedMs ?: atMs
         // Off the main thread: on a TV the scan of the coming fortnight takes tens of milliseconds.
         // The last line stays up while the next is worked out.
-        val tonight by produceState<String?>(null, skyMs / 600_000L, cloud, twelve) {
+        val tonight by produceState<String?>(null, skyMs / 600_000L, cloud, twelve, skyDrawn, skyOn, app.orchard.tv.sky.SkyPlace.override) {
+            if (!skyOn) { value = null; return@produceState }
             value = withContext(Dispatchers.Default) {
                 val (lat, lon) = SkyHills.place(skyMs)
                 val skyTime = DateTimeFormatter.ofPattern(if (twelve) "h:mm a" else "H:mm")
@@ -749,8 +766,17 @@ fun ShelfClock(
                 fun nextText() = next?.let { UpcomingText.text(context, it, skyMs, zone) { t -> t.format(skyTime) } }
                 // Tonight's own event (an eclipse, a pairing, the full moon) before the planets that
                 // are up most nights; a shower's peak is Tonight's, which also says where and the cloud.
+                // The picture is drawn for the middle of its 15 minutes: what it shows is judged then.
+                val pictured = SkyHills.slot(skyMs) * SkyHills.SLOT_MINUTES * 60_000L + SkyHills.SLOT_MINUTES * 30_000L
+                val shower = if (skyDrawn) SkyHills.showerShown(pictured, lat, lon) else null
                 if (next != null && next.kind != HappeningKind.Shower && UpcomingText.isTonight(next.timeMs, skyMs, zone)) nextText()
-                else Tonight.text(context, Tonight.at(skyMs, lat, lon), cloud) { it.format(skyTime) } ?: nextText()
+                else Tonight.text(
+                    context, Tonight.at(skyMs, lat, lon), cloud,
+                    drawn = { p, _, _ ->
+                        skyDrawn && Astro.planet(p, pictured, lat, lon).let { SkyHills.named(it.az, it.alt) }
+                    },
+                    showerDrawn = shower != null,
+                ) { it.format(skyTime) } ?: nextText()?.takeUnless { next?.shower != null && next.shower == shower }
             }
         }
         val sky = event?.let { Tonight.eventText(context, it) } ?: tonight
@@ -758,17 +784,17 @@ fun ShelfClock(
             BasicText(
                 (if (event is SkyEvent.Plane) "\u2708\uFE0E  " else "\u2726  ") + sky,
                 style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow),
-                modifier = aside.padding(top = 14.dp).capBox(Type.ClockDetail.fontSize),
+                modifier = aside.padding(top = 14.dp).capBox(Type.ClockDetail.fontSize).line("5sky"),
             )
         }
         // The Pi's lines (live cricket and the like), newest first.
-        for (line in InfoLines.shown(atMs)) {
+        for ((i, line) in InfoLines.shown(atMs).takeIf { AerialSettings.homeServer }.orEmpty().withIndex()) {
             BasicText(
                 line.shown,
                 style = Type.ClockDetail.copy(fontWeight = FontWeight.W500, shadow = shadow),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = aside.padding(top = 12.dp).capBox(Type.ClockDetail.fontSize),
+                modifier = aside.padding(top = 12.dp).capBox(Type.ClockDetail.fontSize).line("6info$i"),
             )
         }
     }
@@ -1036,6 +1062,25 @@ private fun BatteryBadge(battery: Battery, fg: Color) {
             )
         }
     }
+}
+
+/**
+ * By day the time to sunset ("Sunset in 1 h 12 min"), by night when the Sun rises ("Sunrise 6:31"),
+ * for the sky's place; null if the Sun does not set or rise there within a day.
+ */
+private fun sunText(context: android.content.Context, atMs: Long): String? {
+    val (lat, lon) = SkyHills.place(atMs)
+    val up = Astro.sun(atMs, lat, lon).alt > -0.27
+    val at = Astro.nextSun(atMs, lat, lon, rising = !up) ?: return null
+    if (up) {
+        val minutes = ((at - atMs) / 60_000L).toInt()
+        val left = if (minutes >= 60) context.getString(R.string.duration_h_min, minutes / 60, minutes % 60)
+        else context.getString(R.string.duration_min, minutes)
+        return context.getString(R.string.sun_sets_in, left)
+    }
+    val local = java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalTime()
+    val pattern = if (twelveHour(context, AerialSettings.clockHours)) "h:mm a" else "H:mm"
+    return context.getString(R.string.sun_rises_at, DateTimeFormatter.ofPattern(pattern).format(local))
 }
 
 /** "Good morning" and the rest, by the hour, for the large clock's greeting. */

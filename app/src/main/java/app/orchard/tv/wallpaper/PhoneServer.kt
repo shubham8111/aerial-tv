@@ -28,6 +28,10 @@ import android.os.SystemClock
 import app.orchard.tv.system.Diagnostics
 import app.orchard.tv.system.currentNetwork
 import app.orchard.tv.settings.FocusStyle
+import app.orchard.tv.settings.CardCorner
+import app.orchard.tv.settings.CardSize
+import app.orchard.tv.settings.PlaneCards
+import app.orchard.tv.sky.SkyPlace
 import app.orchard.tv.weather.Weather
 import androidx.core.graphics.createBitmap
 import com.google.zxing.BarcodeFormat
@@ -117,9 +121,35 @@ class PhoneServer private constructor(private val context: Context, private val 
                         "showWeather" -> { onMain { AerialSettings.chooseShowWeather(on) }; true }
                         "screensaverClock" -> { onMain { AerialSettings.chooseScreensaverClock(on) }; true }
                         "screensaverCaption" -> { onMain { AerialSettings.chooseScreensaverCaption(on) }; true }
+                        "skyLine" -> { onMain { AerialSettings.chooseSkyLine(on) }; true }
+                        "sunTimes" -> { onMain { AerialSettings.chooseSunTimes(on) }; true }
+                        "skyNames" -> { onMain { AerialSettings.chooseSkyNames(on) }; true }
+                        "homeServer" -> { onMain { AerialSettings.chooseHomeServer(on) }; true }
+                        "overApps" -> { onMain { AerialSettings.chooseOverApps(on) }; true }
+                        "satelliteCards" -> { onMain { AerialSettings.chooseSatelliteCards(on) }; true }
+                        "infoCards" -> { onMain { AerialSettings.chooseInfoCards(on) }; true }
                         else -> false
                     }
                     json(state().put("saved", known))
+                }
+                // The home server's cards: which planes, the corner, the size (Personalize's chips).
+                session.method == Method.POST && path == "/api/choice" -> {
+                    val f = form(session)
+                    val value = f["value"]
+                    val saved = when (f["key"]) {
+                        "planeCards" -> PlaneCards.of(value)?.let { onMain { AerialSettings.choosePlaneCards(it) } } != null
+                        "cardCorner" -> CardCorner.of(value)?.let { onMain { AerialSettings.chooseCardCorner(it) } } != null
+                        "cardSize" -> CardSize.of(value)?.let { onMain { AerialSettings.chooseCardSize(it) } } != null
+                        else -> false
+                    }
+                    json(state().put("saved", saved))
+                }
+                // The exact place the sky is worked out for ("lat, lon"; "" goes back to the weather's
+                // city). Kept on the TV only, as ConfigReceiver's sky_place.
+                session.method == Method.POST && path == "/api/sky/place" -> {
+                    val saved = SkyPlace.set(context, form(session)["place"].orEmpty())
+                    if (saved) onMain { Wallpapers.skyPlaceChanged() }
+                    json(state().put("saved", saved))
                 }
                 session.method == Method.POST && path == "/api/focus" -> {
                     val style = FocusStyle.of(form(session)["style"])
@@ -268,6 +298,22 @@ class PhoneServer private constructor(private val context: Context, private val 
             .put("showWeather", AerialSettings.showWeather)
             .put("screensaverClock", AerialSettings.screensaverClock)
             .put("screensaverCaption", AerialSettings.screensaverCaption)
+            .put("sky", JSONObject()
+                .put("line", AerialSettings.skyLine).put("sun", AerialSettings.sunTimes).put("names", AerialSettings.skyNames)
+                .put("largeClock", AerialSettings.largeClock).put("showsSky", Wallpapers.showsSky)
+                .put("place", JSONObject().apply {
+                    val exact = SkyPlace.override
+                    put("exact", exact != null)
+                    if (exact != null) put("lat", "%.4f".format(java.util.Locale.ROOT, exact.first)).put("lon", "%.4f".format(java.util.Locale.ROOT, exact.second))
+                }))
+            .put("server", JSONObject()
+                .put("on", AerialSettings.homeServer).put("overApps", AerialSettings.overApps)
+                // To the minute: the page skips a redraw while its state is unchanged, and the
+                // server sends something every few seconds.
+                .put("heard", AerialSettings.homeServerHeardMs / 60_000L * 60_000L)
+                .put("planeCards", AerialSettings.planeCards.key).put("satellites", AerialSettings.satelliteCards)
+                .put("info", AerialSettings.infoCards).put("cardCorner", AerialSettings.cardCorner.key)
+                .put("cardSize", AerialSettings.cardSize.key).put("canShowCards", HomeGuardService.canShowCards))
             .put("wallpapers", list)
             .put("apps", JSONArray().apply {
                 // Pinned inputs first, then apps by the name Home shows. [default] is the name a

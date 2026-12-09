@@ -18,11 +18,10 @@ import androidx.core.content.res.ResourcesCompat
 import app.orchard.tv.R
 import app.orchard.tv.sky.SkyEvent
 import app.orchard.tv.sky.Tonight
-import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * The card a plane or the ISS gets over the app in front, bottom right (HomeGuardService.card): who it is,
+ * The card a plane or a satellite (the ISS, Tiangong, a Starlink train) gets over the app in front, bottom right (HomeGuardService.card): who it is,
  * where it flies from and to, and where to look, with a compass pointing there. Plain views, as
  * the guard's overlay has no Compose; sized on Aerial's 960 x 540 canvas ([dp] is one of its dp).
  */
@@ -57,12 +56,12 @@ internal object SkyCard {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val bearing = when (e) { is SkyEvent.Plane -> e.bearing; is SkyEvent.Iss -> e.bearing }
+        val bearing = e.bearing
         header.addView(Compass(context, bearing.toFloat(), dp), LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()))
         val titles = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val (title, subtitle) = when (e) {
             is SkyEvent.Plane -> e.name to e.type
-            is SkyEvent.Iss -> context.getString(R.string.sky_card_iss) to
+            is SkyEvent.Satellite -> Tonight.satelliteName(context, e.body) to
                 if (e.inMinutes <= 0) context.getString(R.string.sky_card_iss_now) else context.getString(R.string.sky_card_iss_soon, e.inMinutes)
         }
         titles.addView(text(title, 15.5f, 650, 0xFFFFFFFF.toInt()))
@@ -75,25 +74,36 @@ internal object SkyCard {
         }
         root.addView(header)
 
-        // The route, when the Pi knows it.
-        if (e is SkyEvent.Plane && (e.from != null || e.fromCode != null) && (e.to != null || e.toCode != null)) {
-            root.addView(
-                Route(context, e.fromCode, e.from, e.toCode, e.to, dp, face(700), face(450)),
-                LinearLayout.LayoutParams(-1, (46 * dp).toInt()).apply { topMargin = (16 * dp).toInt() },
-            )
+        // A plane's card is where it is going (the owner, 2026-12-08: "flight info should show destination;
+        // direction and height doesn't help much"): the route when the Pi knows both ends, else the end it knows.
+        if (e is SkyEvent.Plane) {
+            val from = e.from ?: e.fromCode
+            val to = e.to ?: e.toCode
+            if (from != null && to != null) {
+                root.addView(
+                    Route(context, e.fromCode, e.from, e.toCode, e.to, dp, face(700), face(450)),
+                    LinearLayout.LayoutParams(-1, (46 * dp).toInt()).apply { topMargin = (16 * dp).toInt() },
+                )
+            } else if (to != null || from != null) {
+                root.addView(
+                    text(if (to != null) context.getString(R.string.sky_card_to, to) else context.getString(R.string.sky_card_from, from!!), 18f, 700, 0xFFFFFFFF.toInt()),
+                    LinearLayout.LayoutParams(-2, -2).apply { topMargin = (14 * dp).toInt() },
+                )
+            }
+            return root
         }
 
-        // Footer: where to look, how high and how far up.
+        // A satellite's footer: where to look and how high it gets.
         val look = Tonight.look(context, bearing).replaceFirstChar { it.titlecase(Locale.getDefault()) }
         val facts = listOfNotNull(
             look,
-            // The height, with an arrow while it climbs out or comes in to land.
-            (e as? SkyEvent.Plane)?.let {
-                context.getString(R.string.sky_card_altitude, NumberFormat.getIntegerInstance().format(it.altitudeM)) +
-                    when (it.vertical) { "up" -> " \u2197"; "down" -> " \u2198"; else -> "" }
+            (e as? SkyEvent.Satellite)?.let { s ->
+                // Passing: how high it is now; before: how high the pass gets. A train's size after.
+                (if (s.inMinutes <= 0) s.elevation?.let { context.getString(R.string.sky_card_up, it) } else null)
+                    ?: s.maxAltitude?.let { context.getString(R.string.sky_card_up_to, it) }
             },
-            (e as? SkyEvent.Plane)?.elevation?.let { context.getString(R.string.sky_card_up, it) },
-            (e as? SkyEvent.Iss)?.maxAltitude?.let { context.getString(R.string.sky_card_up_to, it) },
+            (e as? SkyEvent.Satellite)?.count?.takeIf { e.body == SkyEvent.Body.Starlink && it > 1 }
+                ?.let { context.getString(R.string.sky_starlink_count, it) },
         )
         root.addView(
             text(facts.joinToString("  ·  "), 12.5f, 500, 0xCCFFFFFF.toInt()),

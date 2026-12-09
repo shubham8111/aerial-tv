@@ -57,4 +57,54 @@ class SkyHillsTest {
         assertTrue("the Moon is drawn", moon != null)
         assertTrue("inside the picture", moon!!.x in 0f..1f && moon.y in 0.04f..0.2f)
     }
+
+    private val names = SkyNames({ it.name }, "Moon", { it.name })
+
+    @Test
+    fun whatIsUpAtNightIsNamedInThePicture() {
+        SkyHills.names = names
+        try {
+            // 2026-12-20 20:30 IST, Bengaluru: the Moon high in the south-west, named under it.
+            val night = SkyHills.lookAt(ist("202612202030"), 12.9716, 77.5946).night!!
+            assertTrue(night.labels.any { it.text == "Moon" })
+            // Every planet drawn has its name, and nothing else is named but the Moon (no shower then).
+            val planets = night.dots.count { it.halo }
+            assertEquals(planets, night.labels.count { it.text != "Moon" })
+        } finally {
+            SkyHills.names = null
+        }
+    }
+
+    @Test
+    fun aShowersRadiantIsNamedOnItsPeakNight() {
+        SkyHills.names = names
+        try {
+            // Geminids peak 2026-12-14: at 00:30 IST the radiant is high, the name where it is.
+            val night = SkyHills.lookAt(ist("202612140030"), 12.9716, 77.5946).night!!
+            assertTrue(night.labels.any { it.text == "Geminids" })
+            assertEquals(app.orchard.tv.sky.Astro.Shower.Geminids, SkyHills.showerShown(ist("202612140030"), 12.9716, 77.5946))
+            // A week before, no shower.
+            assertEquals(null, SkyHills.showerShown(ist("202612070030"), 12.9716, 77.5946))
+        } finally {
+            SkyHills.names = null
+        }
+    }
+
+    @Test
+    fun namesOffDrawsTheSkyWithoutThem() {
+        SkyHills.names = names
+        SkyHills.namesOn = false
+        try {
+            // The same moonlit night and Geminids peak as above: the Moon and planets still drawn, no
+            // name anywhere; nothing counts as named, so the line under the clock says it all.
+            val night = SkyHills.lookAt(ist("202612202030"), 12.9716, 77.5946).night!!
+            assertTrue(night.labels.isEmpty())
+            assertTrue(night.moon != null)
+            assertEquals(null, SkyHills.showerShown(ist("202612140030"), 12.9716, 77.5946))
+            assertTrue(!SkyHills.named(180.0, 45.0))
+        } finally {
+            SkyHills.names = null
+            SkyHills.namesOn = true
+        }
+    }
 }

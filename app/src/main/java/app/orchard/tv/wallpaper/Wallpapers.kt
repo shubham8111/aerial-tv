@@ -1,6 +1,9 @@
 package app.orchard.tv.wallpaper
 
 import android.content.Context
+import androidx.core.content.res.ResourcesCompat
+import app.orchard.tv.R
+import app.orchard.tv.sky.Tonight
 import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -144,6 +147,30 @@ object Wallpapers {
     /** A wallpaper that moves behind Home (aerial films, the owner's videos), with a frame as its picture. */
     fun moves(id: String = selectedId) = id == LIVE || isVideo(id)
 
+    /**
+     * Home's clock stands at [box] (fractions of the screen: left, top, right, bottom). The sky's
+     * names keep out of it, so a new place draws "Hills, Through the Day" again.
+     */
+    fun skyClockAt(box: FloatArray) {
+        if (SkyHills.keepClear?.contentEquals(box) == true) return
+        SkyHills.keepClear = box
+        if (started && selectedId == SKY_ID) rebuildBackdrop()
+    }
+
+    /** Personalize's "Names in the sky" changed: the sky is drawn again with or without them. */
+    fun skyNamesChanged() {
+        SkyHills.namesOn = AerialSettings.skyNames
+        if (started && selectedId == SKY_ID) rebuildBackdrop()
+    }
+
+    /** The sky's exact place was set or cleared (SkyPlace): the sky is drawn again for it. */
+    fun skyPlaceChanged() {
+        if (started && selectedId == SKY_ID) rebuildBackdrop()
+    }
+
+    /** "Hills, Through the Day" is the wallpaper: the real sky, where what is up now is drawn. */
+    val showsSky: Boolean get() = selectedId == SKY_ID
+
     /** The owner's videos, all in turn or one of them. */
     fun isVideo(id: String = selectedId) = id == VIDEOS || id.startsWith(VIDEO_PREFIX)
 
@@ -222,6 +249,16 @@ object Wallpapers {
             else -> ScreensaverMode.of(key)
         }
         SkyHills.locate = { Weather.coordinates() }
+        // The sky's names in the TV's language, set in Home's face.
+        val res = context.applicationContext
+        SkyHills.names = SkyNames(
+            planet = { Tonight.planetName(res, it) },
+            moon = res.getString(R.string.sky_moon),
+            shower = { Tonight.showerName(res, it) },
+        )
+        AerialSettings.init(context)
+        SkyHills.namesOn = AerialSettings.skyNames
+        Gradients.labelFace = runCatching { ResourcesCompat.getFont(res, R.font.inter) }.getOrNull()
         SkyPlace.load(context)
         rebuildList()
         loadBaked()
@@ -497,7 +534,8 @@ object Wallpapers {
             WallpaperKind.Daily, WallpaperKind.Photo -> fileFor(wp)?.lastModified() ?: 0L
             WallpaperKind.Live -> liveFrame.lastModified()
             WallpaperKind.Video -> if (videoFrameIsOf(wp.id)) videoFrame.lastModified() else 0L
-            else -> if (wp.id == SKY_ID) SkyHills.slot(SkyHills.now()) else 0L
+            // The sky's names keep out of the clock: where it stands is part of the picture.
+            else -> if (wp.id == SKY_ID) "${SkyHills.slot(SkyHills.now())}|c${SkyHills.keepClear?.contentHashCode() ?: 0}|n${if (SkyHills.namesOn) 1 else 0}|p${SkyPlace.override.hashCode()}" else 0L
         }
         // "clear": a film's picture baked unshaded, not one kept from when it was shaded.
         val film = if (wp.kind == WallpaperKind.Live || wp.kind == WallpaperKind.Video) "|clear" else ""

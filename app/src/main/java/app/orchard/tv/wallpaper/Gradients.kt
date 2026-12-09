@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.core.graphics.createBitmap
 import kotlin.math.sin
@@ -136,15 +137,12 @@ object Gradients {
      * to the bottom of the picture, or with [crestOnly] just the line along the top.
      */
     private fun ridge(w: Float, h: Float, base: Float, amp: Float, seed: Int, crestOnly: Boolean = false): Path {
-        var s = seed.toLong()
-        fun r(): Float { s = (s * 16807) % 2147483647; return s / 2147483647f }
-        val ph = floatArrayOf(r() * 6, r() * 6, r() * 6)
-        val f = floatArrayOf(1.3f + r(), 3 + r() * 2, 7 + r() * 3)
+        val wave = wave(seed)
         return Path().apply {
             val steps = 240
             for (i in 0..steps) {
                 val t = i / steps.toFloat()
-                val y = base + amp * (sin(t * f[0] + ph[0]) * 0.6f + sin(t * f[1] + ph[1]) * 0.28f + sin(t * f[2] + ph[2]) * 0.12f)
+                val y = base + amp * wave(t)
                 if (i == 0) {
                     if (crestOnly) moveTo(0f, y) else { moveTo(0f, h); lineTo(0f, y) }
                 } else {
@@ -158,14 +156,27 @@ object Gradients {
         }
     }
 
+    /** A ridge's rise and fall across the picture ([t] 0 to 1), between -1 and 1. */
+    private fun wave(seed: Int): (Float) -> Float {
+        var s = seed.toLong()
+        fun r(): Float { s = (s * 16807) % 2147483647; return s / 2147483647f }
+        val ph = floatArrayOf(r() * 6, r() * 6, r() * 6)
+        val f = floatArrayOf(1.3f + r(), 3 + r() * 2, 7 + r() * 3)
+        return { t -> sin(t * f[0] + ph[0]) * 0.6f + sin(t * f[1] + ph[1]) * 0.28f + sin(t * f[2] + ph[2]) * 0.12f }
+    }
+
+    private const val HILL_SEED = 7
+    private const val HILL_BASE = 0.45f
+    private const val HILL_AMP = 0.09f
+
     private fun Canvas.hills(w: Float, h: Float, look: HillsLook) {
         drawRect(0f, 0f, w, h, paint(vertical(0f, h * 0.75f, look.sky)))
         glowAt(w, h, w * look.sunX, h * look.sunY, w * 0.45f, look.glow.toLong() and 0xFFFFFFFFL, look.glowA)
         // Behind the hills, which hide what is low down as real ones would.
         look.night?.let { nightSky(w, h, it) }
         look.layers.forEachIndexed { i, l ->
-            val base = h * (0.45f + i * 0.11f)
-            drawPath(ridge(w, h, base, h * (0.09f - i * 0.006f), 7 + i * 13), paint(vertical(base - h * 0.1f, h, intArrayOf(l.first, l.second))))
+            val base = h * (HILL_BASE + i * 0.11f)
+            drawPath(ridge(w, h, base, h * (HILL_AMP - i * 0.006f), HILL_SEED + i * 13), paint(vertical(base - h * 0.1f, h, intArrayOf(l.first, l.second))))
         }
     }
 
@@ -208,6 +219,47 @@ object Gradients {
             p.color = ((m.alpha * 255).toInt() shl 24) or 0xF4F1E8
             drawPath(lit.asAndroidPath(), p)
             restore()
+        }
+        // Not on a thumbnail, where they would be specks.
+        if (h >= 360f) labels(w, h, sky.labels)
+    }
+
+    /** The face names in the sky are set in (Wallpapers sets Inter); the system's sans until then. */
+    @Volatile var labelFace: Typeface? = null
+
+    /**
+     * The names under what is in the sky: small, white and faint, with a soft shadow so they hold
+     * over the Moon's glow. One that would overlap another goes under it.
+     */
+    private fun Canvas.labels(w: Float, h: Float, labels: List<Label>) {
+        if (labels.isEmpty()) return
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = labelFace ?: Typeface.SANS_SERIF
+            textSize = h * 0.0165f
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.04f
+        }
+        val line = p.textSize * 1.35f
+        val taken = ArrayList<RectF>()
+        // Home's clock: a name there would sit on its text.
+        val clock = SkyHills.clearBoxes().map { RectF(it[0] * w, it[1] * h, it[2] * w, it[3] * h) }
+        val edge = h * 0.02f
+        for (l in labels.sortedBy { it.y }) {
+            val half = p.measureText(l.text) / 2
+            // Whole on the screen: moved in from the edge, still under what it names.
+            val cx = (l.x * w).coerceIn(edge + half, w - edge - half)
+            var top = l.y * h
+            var box = RectF(cx - half, top, cx + half, top + line)
+            while (taken.any { RectF.intersects(it, box) }) {
+                top += line
+                box = RectF(box.left, top, box.right, top + line)
+            }
+            if (clock.any { RectF.intersects(it, box) }) continue
+            taken += box
+            val a = (l.alpha.coerceIn(0f, 1f) * 255).toInt()
+            p.color = (a shl 24) or 0xFFFFFF
+            p.setShadowLayer(h * 0.004f, 0f, 0f, ((a * 0.5f).toInt() shl 24))
+            drawText(l.text, box.centerX(), top + p.textSize, p)
         }
     }
 

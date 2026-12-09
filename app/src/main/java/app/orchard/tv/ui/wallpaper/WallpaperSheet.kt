@@ -83,6 +83,9 @@ import app.orchard.tv.settings.RestrictedKind
 import app.orchard.tv.settings.FocusStyle
 import app.orchard.tv.settings.UiSounds
 import app.orchard.tv.settings.Effects
+import app.orchard.tv.settings.PlaneCards
+import app.orchard.tv.settings.CardCorner as CardPlace
+import app.orchard.tv.settings.CardSize as CardScale
 import app.orchard.tv.system.Sounds
 import app.orchard.tv.ui.components.Pressable
 import app.orchard.tv.ui.components.consumeTaps
@@ -325,6 +328,10 @@ fun WallpaperSheet(
                         },
                     )
                 }
+
+                Spacer(Modifier.height(22.dp))
+                SectionTitle(R.string.st_sky_section)
+                SkyAndServerRows()
 
                 Spacer(Modifier.height(22.dp))
                 SectionTitle(R.string.wp_screensaver)
@@ -722,6 +729,102 @@ private fun <T> Choices(
                     rowStart = index == 0,
                     rowEnd = index == options.lastIndex,
                 ) { choose(value) }
+            }
+        }
+    }
+}
+
+/**
+ * The sky and the home server (docs/HOME-SERVER.md). A row shows only where it changes something,
+ * as the rest of Personalize does: the line and the sun need the large clock (the sun its weather
+ * row too), the names "Hills, Through the Day"; the cards need the home server, and their kinds,
+ * corner and size need the cards. What a hidden row was set to is kept for when it shows again.
+ */
+@Composable
+private fun SkyAndServerRows() {
+    val onOff = listOf(true to R.string.st_on, false to R.string.st_off)
+    val line = AerialSettings.largeClock
+    val sun = AerialSettings.largeClock && AerialSettings.showWeather
+    val names = Wallpapers.showsSky
+    if (line || sun || names) {
+        Group { note ->
+            if (line) Choices(
+                R.string.st_sky_line, stringResource(R.string.st_sky_line_hint), note,
+                onOff, AerialSettings.skyLine, AerialSettings::chooseSkyLine, first = true,
+            )
+            if (sun) Choices(
+                R.string.st_sun_times, stringResource(R.string.st_sun_times_hint), note,
+                onOff, AerialSettings.sunTimes, AerialSettings::chooseSunTimes, first = !line,
+            )
+            if (names) Choices(
+                R.string.st_sky_names, stringResource(R.string.st_sky_names_hint), note,
+                onOff, AerialSettings.skyNames, AerialSettings::chooseSkyNames, first = !line && !sun,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+    val context = LocalContext.current
+    val heardMs = AerialSettings.homeServerHeardMs
+    val heard = if (heardMs <= 0L) stringResource(R.string.st_home_server_never)
+    else stringResource(
+        R.string.st_home_server_heard,
+        android.text.format.DateUtils.formatDateTime(
+            context, heardMs,
+            android.text.format.DateUtils.FORMAT_SHOW_TIME or
+                (if (android.text.format.DateUtils.isToday(heardMs)) 0 else android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_ABBREV_MONTH),
+        ),
+    )
+    Group { note ->
+        Choices(
+            R.string.st_home_server, stringResource(R.string.st_home_server_hint) + " " + heard, note,
+            onOff, AerialSettings.homeServer, AerialSettings::chooseHomeServer, first = true,
+        )
+        if (AerialSettings.homeServer) Choices(
+            R.string.st_over_apps, stringResource(R.string.st_over_apps_hint), note,
+            onOff, AerialSettings.overApps, AerialSettings::chooseOverApps,
+        )
+    }
+    // The cards' own rows in a group of their own, so each group's note stays on screen.
+    if (AerialSettings.homeServer && AerialSettings.overApps) {
+        Spacer(Modifier.height(10.dp))
+        Group { note ->
+            Choices(
+                R.string.st_plane_cards, null, note,
+                listOf(PlaneCards.Notable to R.string.st_cards_notable, PlaneCards.All to R.string.st_cards_all, PlaneCards.Off to R.string.st_off),
+                AerialSettings.planeCards, AerialSettings::choosePlaneCards, first = true,
+                hintOf = {
+                    stringResource(
+                        when (it) {
+                            PlaneCards.Notable -> R.string.st_cards_notable_hint
+                            PlaneCards.All -> R.string.st_cards_all_hint
+                            PlaneCards.Off -> R.string.st_cards_off_hint
+                        },
+                    )
+                },
+            )
+            Choices(
+                R.string.st_satellite_cards, stringResource(R.string.st_satellite_cards_hint), note,
+                onOff, AerialSettings.satelliteCards, AerialSettings::chooseSatelliteCards,
+            )
+            Choices(
+                R.string.st_info_cards, stringResource(R.string.st_info_cards_hint), note,
+                onOff, AerialSettings.infoCards, AerialSettings::chooseInfoCards,
+            )
+            // Before Android 8 the guard draws a plain line at the top instead of a card.
+            if (HomeGuardService.canShowCards) {
+                Choices(
+                    R.string.st_card_corner, null, note,
+                    listOf(
+                        CardPlace.TopLeft to R.string.st_corner_top_left, CardPlace.TopRight to R.string.st_corner_top_right,
+                        CardPlace.BottomLeft to R.string.st_corner_bottom_left, CardPlace.BottomRight to R.string.st_corner_bottom_right,
+                    ),
+                    AerialSettings.cardCorner, AerialSettings::chooseCardCorner,
+                )
+                Choices(
+                    R.string.st_card_size, null, note,
+                    listOf(CardScale.Small to R.string.st_size_small, CardScale.Medium to R.string.st_size_medium, CardScale.Large to R.string.st_size_large),
+                    AerialSettings.cardSize, AerialSettings::chooseCardSize,
+                )
             }
         }
     }

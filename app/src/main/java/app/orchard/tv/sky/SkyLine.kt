@@ -5,17 +5,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.orchard.tv.R
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
  * Something passing over the house right now, sent from the owner's Raspberry Pi (ConfigReceiver's
- * sky_event): a plane from ADS-B, or the ISS ahead of a visible pass. The Pi does the looking;
- * Aerial only shows it, under the clock and, for a notable one, over the app in front.
+ * sky_event): a plane from ADS-B, or a space station or Starlink train ahead of a visible pass. The
+ * Pi does the looking; Aerial only shows it, under the clock and, for a notable one, over the app
+ * in front. Not drawn in the sky: it moves, and nothing moves on Home (the owner, 2026-12-08).
  */
 sealed class SkyEvent(val untilMs: Long, val notable: Boolean) {
+    /** From the house, degrees from north. */
+    abstract val bearing: Double
+
     class Plane(
         /** "IndiGo 6E 2135", or the callsign alone. */
         val name: String,
@@ -23,7 +26,7 @@ sealed class SkyEvent(val untilMs: Long, val notable: Boolean) {
         val to: String?,
         val altitudeM: Int,
         /** From the house to the plane, degrees from north. */
-        val bearing: Double,
+        override val bearing: Double,
         val type: String?,
         notable: Boolean,
         untilMs: Long,
@@ -38,14 +41,30 @@ sealed class SkyEvent(val untilMs: Long, val notable: Boolean) {
         val vertical: String? = null,
     ) : SkyEvent(untilMs, notable)
 
-    class Iss(
+    /** A satellite worth going out for: [inMinutes] to its visible pass, 0 while it is passing. */
+    class Satellite(
+        val body: Body,
         val inMinutes: Int,
-        val bearing: Double,
+        /** Where it rises, then (passing) where it is now. */
+        override val bearing: Double,
         notable: Boolean,
         untilMs: Long,
         /** The pass's highest point, degrees above the horizon. */
         val maxAltitude: Int? = null,
+        /** How high it is now while passing, degrees; null if the Pi did not say. */
+        val elevation: Int? = null,
+        /** For a Starlink train: how many satellites are in it, if the Pi knows. */
+        val count: Int? = null,
     ) : SkyEvent(untilMs, notable)
+
+    /** The Pi's names for them, in sky_event. */
+    enum class Body(val key: String) {
+        Iss("iss"), Tiangong("tiangong"), Starlink("starlink");
+
+        companion object {
+            fun of(key: String) = entries.firstOrNull { it.key == key }
+        }
+    }
 }
 
 object SkyEvents {
@@ -63,8 +82,8 @@ class Tonight(
     val showerFrom: Long?,
     val radiantAz: Double,
     val brightMoon: Boolean,
-    /** Planets well up in a dark sky now, brightest first, with where they are. */
-    val planets: List<Pair<Astro.Planet, Double>>,
+    /** Planets well up in a dark sky now, brightest first, with where they are: azimuth and altitude. */
+    val planets: List<Triple<Astro.Planet, Double, Double>>,
 ) {
     companion object {
         private const val HOUR = 3_600_000L
@@ -102,7 +121,7 @@ class Tonight(
                     .map { it to Astro.planet(it, epochMs, lat, lon) }
                     .filter { it.second.alt > 10 && (it.first != Astro.Planet.Mercury) }
                     .take(2)
-                    .map { it.first to it.second.az }
+                    .map { Triple(it.first, it.second.az, it.second.alt) }
             } else emptyList()
             return Tonight(shower, tonight, from, radiantAz, moon.lit > 0.6 && moon.alt > -10, planets)
         }
@@ -147,23 +166,51 @@ class Tonight(
         /** The plane or ISS line, under the clock and in the banner over apps. */
         fun eventText(context: Context, e: SkyEvent): String = when (e) {
             is SkyEvent.Plane -> {
+                // Where it is going (and from), not its height or direction (the owner, 2026-12-08:
+                // "direction and height doesn't help much"). Cities, else the airports' codes.
                 val name = e.name + (e.type?.let { " ($it)" } ?: "")
-                // The arrow goes before the number, as each language puts its own unit after it.
-                val alt = when (e.vertical) { "up" -> "\u2197 "; "down" -> "\u2198 "; else -> "" } +
-                    NumberFormat.getIntegerInstance().format(e.altitudeM)
-                val look = look(context, e.bearing)
-                if (e.from != null && e.to != null) context.getString(R.string.sky_plane_route, name, e.from, e.to, alt, look)
-                else context.getString(R.string.sky_plane, name, alt, look)
+                val from = e.from ?: e.fromCode
+                val to = e.to ?: e.toCode
+                when {
+                    from != null && to != null -> context.getString(R.string.sky_plane_route, name, from, to)
+                    to != null -> context.getString(R.string.sky_plane_to, name, to)
+                    from != null -> context.getString(R.string.sky_plane_from, name, from)
+                    else -> name
+                }
             }
-            is SkyEvent.Iss ->
-                if (e.inMinutes <= 0) context.getString(R.string.sky_iss_now, look(context, e.bearing))
-                else context.getString(R.string.sky_iss_soon, e.inMinutes, look(context, e.bearing))
+            is SkyEvent.Satellite -> when {
+                e.body == SkyEvent.Body.Iss && e.inMinutes <= 0 -> context.getString(R.string.sky_iss_now, look(context, e.bearing))
+                e.body == SkyEvent.Body.Iss -> context.getString(R.string.sky_iss_soon, e.inMinutes, look(context, e.bearing))
+                e.inMinutes <= 0 -> context.getString(R.string.sky_sat_now, satelliteName(context, e.body), look(context, e.bearing))
+                else -> context.getString(R.string.sky_sat_soon, satelliteName(context, e.body), e.inMinutes, look(context, e.bearing))
+            }
         }
 
-        /** Tonight's line, or null when the sky has nothing to say. */
-        fun text(context: Context, t: Tonight, nightCloud: Int?, time: (LocalDateTime) -> String): String? {
+        /** The satellite's name: "International Space Station", "Tiangong", "Starlink train". */
+        fun satelliteName(context: Context, b: SkyEvent.Body) = context.getString(
+            when (b) {
+                SkyEvent.Body.Iss -> R.string.sky_card_iss
+                SkyEvent.Body.Tiangong -> R.string.sky_tiangong
+                SkyEvent.Body.Starlink -> R.string.sky_starlink
+            },
+        )
+
+
+        /**
+         * Tonight's line, or null when the sky has nothing to say. What the wallpaper draws in the sky
+         * with its name ([drawn] for a planet at its azimuth and altitude, [showerDrawn] for the shower
+         * whose radiant is named there) is left out: what is up now is shown, not said.
+         */
+        fun text(
+            context: Context,
+            t: Tonight,
+            nightCloud: Int?,
+            drawn: (Astro.Planet, Double, Double) -> Boolean = { _, _, _ -> false },
+            showerDrawn: Boolean = false,
+            time: (LocalDateTime) -> String,
+        ): String? {
             val shower = t.shower
-            if (shower != null) {
+            if (shower != null && !(showerDrawn && t.showerTonight)) {
                 val name = showerName(context, shower)
                 if (!t.showerTonight) return context.getString(R.string.sky_shower_tomorrow, name)
                 val look = look(context, t.radiantAz)
@@ -176,8 +223,9 @@ class Tonight(
                 )
                 return (listOf(head) + extras).joinToString(" · ")
             }
-            if (t.planets.isEmpty()) return null
-            return t.planets.joinToString(" · ") { (p, az) ->
+            val said = t.planets.filterNot { (p, az, alt) -> drawn(p, az, alt) }
+            if (said.isEmpty()) return null
+            return said.joinToString(" · ") { (p, az) ->
                 context.getString(R.string.sky_planet_up, planetName(context, p), inDirection(context, az))
             }
         }

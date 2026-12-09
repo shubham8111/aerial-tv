@@ -9,9 +9,14 @@ import androidx.core.content.edit
 import android.os.SystemClock
 import android.provider.Settings
 import app.orchard.tv.apps.IconLibrary
+import app.orchard.tv.guard.CardRules
+import app.orchard.tv.guard.HomeGuardService
+import app.orchard.tv.info.InfoLines
+import app.orchard.tv.sky.SkyEvents
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.system.DeviceClass
 import app.orchard.tv.wallpaper.AerialQuality
+import app.orchard.tv.wallpaper.Wallpapers
 import java.security.MessageDigest
 
 /**
@@ -53,6 +58,37 @@ enum class Effects(val key: String) {
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: Auto
+    }
+}
+
+/**
+ * Which planes from the home server get a card over the app in front: every one it sends (still
+ * one card per 10 minutes, 3 for a very low one), only those it marks notable, or none.
+ */
+enum class PlaneCards(val key: String) {
+    All("all"), Notable("notable"), Off("off");
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** The corner of the screen the cards over apps come up in. */
+enum class CardCorner(val key: String, val top: Boolean, val left: Boolean) {
+    TopLeft("top_left", true, true), TopRight("top_right", true, false),
+    BottomLeft("bottom_left", false, true), BottomRight("bottom_right", false, false);
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key }
+    }
+}
+
+/** How big the cards over apps are, as a share of their design size (Medium was the only size before). */
+enum class CardSize(val key: String, val scale: Float) {
+    Small("small", 0.6f), Medium("medium", 0.74f), Large("large", 0.9f);
+
+    companion object {
+        fun of(key: String?) = entries.firstOrNull { it.key == key }
     }
 }
 
@@ -187,6 +223,46 @@ object AerialSettings {
     /** The place name (or the daily picture's title) bottom left over the aerial and photo screensavers. */
     var screensaverCaption by mutableStateOf(true); private set
 
+    /**
+     * Tonight's sky in words under the large clock: a meteor shower, a planet that is up, the next
+     * thing worth going out for. Worked out on the TV.
+     */
+    var skyLine by mutableStateOf(true); private set
+
+    /** "Hills, Through the Day" writes the names of the planets, the Moon and a shower's radiant in its sky. */
+    var skyNames by mutableStateOf(true); private set
+
+    /** Sunset (by day) or sunrise (by night) at the end of the large clock's weather row. */
+    var sunTimes by mutableStateOf(true); private set
+
+    /**
+     * What a computer at home (the owner's Raspberry Pi) sends over ADB: planes and satellites
+     * overhead, live scores (ConfigReceiver's sky_event and info_event; docs/HOME-SERVER.md). Off,
+     * Aerial ignores them, under the clock and over apps.
+     */
+    var homeServer by mutableStateOf(true); private set
+
+    /**
+     * Cards from the home server over the app in front. One switch for all of them; Kids mode's
+     * time warnings are not among them and always show.
+     */
+    var overApps by mutableStateOf(true); private set
+
+    var planeCards by mutableStateOf(PlaneCards.Notable); private set
+    var satelliteCards by mutableStateOf(true); private set
+
+    /** The home server's other cards: a wicket, a result (info_event with banner). */
+    var infoCards by mutableStateOf(true); private set
+
+    var cardCorner by mutableStateOf(CardCorner.BottomRight); private set
+    var cardSize by mutableStateOf(CardSize.Medium); private set
+
+    /** How near a plane must be to count as heard (CardRules.heard), metres; set over ADB only. */
+    var heardMeters = CardRules.HEARD_M; private set
+
+    /** When the home server last sent something (wall clock), for Personalize's note; 0: never. */
+    var homeServerHeardMs by mutableStateOf(0L); private set
+
     /** Every app's name under its tile, not only the focused one's (issue #28), the top row's on the glass plate too. */
     private var chosenAllNames by mutableStateOf(false)
 
@@ -267,6 +343,18 @@ object AerialSettings {
         showWeather = prefs.getBoolean("show_weather", true)
         screensaverClock = prefs.getBoolean("screensaver_clock", true)
         screensaverCaption = prefs.getBoolean("screensaver_caption", true)
+        skyLine = prefs.getBoolean("sky_line", true)
+        skyNames = prefs.getBoolean("sky_names", true)
+        sunTimes = prefs.getBoolean("sun_times", true)
+        homeServer = prefs.getBoolean("home_server", true)
+        overApps = prefs.getBoolean("over_apps", true)
+        planeCards = PlaneCards.of(prefs.getString("plane_cards", null)) ?: PlaneCards.Notable
+        satelliteCards = prefs.getBoolean("satellite_cards", true)
+        infoCards = prefs.getBoolean("info_cards", true)
+        cardCorner = CardCorner.of(prefs.getString("card_corner", null)) ?: CardCorner.BottomRight
+        cardSize = CardSize.of(prefs.getString("card_size", null)) ?: CardSize.Medium
+        homeServerHeardMs = prefs.getLong("home_server_heard", 0L)
+        heardMeters = prefs.getInt("heard_m", 0).takeIf { it > 0 } ?: CardRules.HEARD_M
         // Before 1.28 this was on or off; on meant whichever sounds Aerial played.
         uiSounds = UiSounds.of(prefs.getString("ui_sounds_kind", null)) ?: when {
             !prefs.getBoolean("ui_sounds", true) -> UiSounds.Off
@@ -392,6 +480,82 @@ object AerialSettings {
     fun chooseShowWeather(on: Boolean) {
         showWeather = on
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("show_weather", on) }
+    }
+
+    fun chooseSkyLine(on: Boolean) {
+        skyLine = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("sky_line", on) }
+    }
+
+    fun chooseSkyNames(on: Boolean) {
+        skyNames = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("sky_names", on) }
+        Wallpapers.skyNamesChanged()
+    }
+
+    fun chooseSunTimes(on: Boolean) {
+        sunTimes = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("sun_times", on) }
+    }
+
+    fun chooseHomeServer(on: Boolean) {
+        homeServer = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("home_server", on) }
+        // Off: what it sent goes now, under the clock and over apps, not when its time runs out.
+        if (!on) { SkyEvents.current = null; InfoLines.clear(null); HomeGuardService.hideCard() }
+    }
+
+    /**
+     * Turned on with every kind of card off, the kinds come back as they start out: "on" that still
+     * shows nothing would read as broken.
+     */
+    fun chooseOverApps(on: Boolean) {
+        overApps = on
+        val revive = on && !CardRules.anyKind(planeCards, satelliteCards, infoCards)
+        if (revive) { planeCards = PlaneCards.Notable; satelliteCards = true; infoCards = true }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+            putBoolean("over_apps", on)
+            if (revive) { putString("plane_cards", planeCards.key); putBoolean("satellite_cards", true); putBoolean("info_cards", true) }
+        }
+        if (!on) HomeGuardService.hideCard()
+    }
+
+    fun choosePlaneCards(choice: PlaneCards) {
+        planeCards = choice
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("plane_cards", choice.key) }
+    }
+
+    fun chooseSatelliteCards(on: Boolean) {
+        satelliteCards = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("satellite_cards", on) }
+    }
+
+    fun chooseInfoCards(on: Boolean) {
+        infoCards = on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("info_cards", on) }
+    }
+
+    fun chooseCardCorner(corner: CardCorner) {
+        cardCorner = corner
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("card_corner", corner.key) }
+    }
+
+    fun chooseCardSize(size: CardSize) {
+        cardSize = size
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("card_size", size.key) }
+    }
+
+    /** [meters] of 0 or less goes back to the default. */
+    fun chooseHeardMeters(meters: Int) {
+        heardMeters = meters.takeIf { it > 0 }?.coerceIn(500, 20_000) ?: CardRules.HEARD_M
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt("heard_m", if (meters > 0) heardMeters else 0) }
+    }
+
+    /** The home server sent something; kept at most once a minute, as it sends often. */
+    fun noteHomeServer(nowMs: Long) {
+        val write = nowMs - homeServerHeardMs > 60_000L
+        homeServerHeardMs = nowMs
+        if (write) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putLong("home_server_heard", nowMs) }
     }
 
     fun chooseScreensaverClock(on: Boolean) {

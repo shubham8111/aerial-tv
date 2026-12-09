@@ -757,6 +757,7 @@ fun HomeScreen(
                     .offset { IntOffset(0, -scroll.value.roundToInt()) },
             ) {
                 val clockRight = AerialSettings.clockRight
+                val clockLines = remember { java.util.TreeMap<String, FloatArray>() }
                 // The large clock stands over the top row; the small one is the time and weather in
                 // one line, top left or beside the pill, so the wallpaper keeps the screen.
                 if (AerialSettings.largeClock) {
@@ -774,6 +775,20 @@ fun HomeScreen(
                                 alpha = 1f - (scroll.value / collapsePx * 1.6f).coerceIn(0f, 1f)
                                 compositingStrategy = CompositingStrategy.ModulateAlpha
                             },
+                        // Where each of its lines stands at rest, for the sky's names to keep out of
+                        // them (SkyHills): in steps of 2.5% of the screen, so a line a little longer
+                        // draws nothing again.
+                        onLine = { key, r, root ->
+                            if (scroll.value == 0f && !vm.screensaverVisible && !carrying && root.width > 0 && root.height > 0) {
+                                fun down(v: Float) = kotlin.math.floor(v * 40) / 40
+                                fun up(v: Float) = kotlin.math.ceil(v * 40) / 40
+                                clockLines[key] = floatArrayOf(
+                                    down(r.left / root.width), down(r.top / root.height),
+                                    up(r.right / root.width), up(r.bottom / root.height),
+                                )
+                                Wallpapers.skyClockAt(clockLines.values.flatMap { it.asList() }.toFloatArray())
+                            }
+                        },
                         toSaver = { clockToSaver.value },
                         saving = vm.screensaverVisible,
                         away = carrying,

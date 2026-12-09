@@ -50,6 +50,9 @@
     border: 0; background: none; text-align: left; transition: background-color .2s ease;
   }
   .item + .item::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--sep); }
+  /* A list whose first rows can be hidden: a hairline only under a row that shows. */
+  #skyRows .item::before { content: none; }
+  #skyRows .item:not([hidden]) ~ .item::before { content: ""; }
   button.item:active, label.item:active { background: var(--fill); transition-duration: 0s; }
   .item .txt { flex: 1; min-width: 0; }
   .item .sub { display: block; font-size: 13px; color: var(--secondary); margin-top: 2px; }
@@ -378,6 +381,38 @@
   </div>
   <p class="foot" id="wxHint"></p>
 
+  <!-- The sky and the home server, as Personalize on the TV: a row shows only where it changes
+       something (the line and the sun need the large clock, the names the sky wallpaper; the
+       cards need the home server). The exact sky location is set here only. docs/HOME-SERVER.md -->
+  <h2 data-i18n="sky_h"></h2>
+  <div class="list" id="skyRows">
+    <label class="item" id="skyLineRow"><span class="txt"><span data-i18n="sw_sky_line"></span><span class="sub" data-i18n="sw_sky_line_sub"></span></span><input class="switch" type="checkbox" id="swSkyLine" data-setting="skyLine"></label>
+    <label class="item" id="sunRow"><span class="txt"><span data-i18n="sw_sun"></span><span class="sub" data-i18n="sw_sun_sub"></span></span><input class="switch" type="checkbox" id="swSun" data-setting="sunTimes"></label>
+    <label class="item" id="skyNamesRow"><span class="txt"><span data-i18n="sw_sky_names"></span><span class="sub" data-i18n="sw_sky_names_sub"></span></span><input class="switch" type="checkbox" id="swSkyNames" data-setting="skyNames"></label>
+  </div>
+  <div class="list" style="margin-top:10px">
+    <div class="item"><span class="txt" data-i18n="sky_place"></span><span class="val" id="skyPlaceNow"></span></div>
+    <form class="item field" id="skyPlaceForm">
+      <input id="skyPlace" type="text" inputmode="decimal" data-i18n-placeholder="sky_place_ph" enterkeyhint="done" autocomplete="off">
+      <button class="link" id="skyPlaceBtn" data-i18n="set" disabled></button>
+    </form>
+  </div>
+  <p class="foot" id="skyPlaceHint"></p>
+
+  <h2 data-i18n="server_h"></h2>
+  <div class="list">
+    <label class="item"><span class="txt"><span data-i18n="sw_server"></span><span class="sub" id="serverHeard"></span></span><input class="switch" type="checkbox" id="swServer" data-setting="homeServer"></label>
+    <label class="item" id="overAppsRow"><span class="txt"><span data-i18n="sw_over_apps"></span><span class="sub" data-i18n="sw_over_apps_sub"></span></span><input class="switch" type="checkbox" id="swOverApps" data-setting="overApps"></label>
+  </div>
+  <div class="list" id="cardRows" style="margin-top:10px">
+    <div class="item"><span class="txt" data-i18n="plane_cards"></span><span class="val" id="planeCardsName"></span><svg class="chev" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg><select id="planeCards" data-i18n-aria-label="plane_cards"></select></div>
+    <label class="item"><span class="txt"><span data-i18n="sw_sat_cards"></span><span class="sub" data-i18n="sw_sat_cards_sub"></span></span><input class="switch" type="checkbox" id="swSatCards" data-setting="satelliteCards"></label>
+    <label class="item"><span class="txt"><span data-i18n="sw_info_cards"></span><span class="sub" data-i18n="sw_info_cards_sub"></span></span><input class="switch" type="checkbox" id="swInfoCards" data-setting="infoCards"></label>
+    <div class="item" id="cardCornerRow"><span class="txt" data-i18n="card_corner"></span><span class="val" id="cardCornerName"></span><svg class="chev" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg><select id="cardCorner" data-i18n-aria-label="card_corner"></select></div>
+    <div class="item" id="cardSizeRow"><span class="txt" data-i18n="card_size"></span><span class="val" id="cardSizeName"></span><svg class="chev" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l6 6-6 6"/></svg><select id="cardSize" data-i18n-aria-label="card_size"></select></div>
+  </div>
+  <p class="foot" data-i18n="server_foot"></p>
+
   <div id="moreKids"></div>
   <h2 data-i18n="this_tv"></h2>
   <div class="list">
@@ -424,7 +459,7 @@ let state = null, stateJson = '';
 
 // The language: ?lang=ru in the address, else the one picked under More (kept on the phone), else the
 // first of the phone's preferred languages that has a table, else English. Keys are in KEYS, one array of texts per language.
-const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folder_count", "folder_ph", "inputs_h", "inputs_hint", "rename_hint_app", "was_named", "arrange_hint", "arrange_unready", "hidden_h", "hidden_none", "hidden_locked", "show_app", "hide_app", "to_folder", "new_folder", "out_of_folder", "ungroup", "ungroup_confirm", "folder_hint", "toast_hidden", "toast_shown", "toast_in_folder", "toast_out_folder", "toast_ungrouped", "tab_looks", "looks_title", "show_on_home", "source_device", "source_plain", "source_device_hint", "tv_model", "sw_always", "sw_always_sub", "sw_weather", "sw_saver_time", "sw_saver_time_sub", "sw_saver_place", "sw_saver_place_sub", "g_source_sub", "icon_h", "icon_library", "icon_own", "icon_custom", "toast_icon_picked", "drop_hint", "drop_sub", "drop_none", "toast_diag_paste", "kids_h", "elders_h", "kids_used", "kids_left", "kids_nolimit", "kids_allowed", "kids_lock_day", "kids_lock_late", "kids_lock_break", "kids_pin_ph", "kids_unlock", "kids_wrong", "kids_need_pin", "kids_locked_foot", "kids_add", "kids_day", "kids_leave_k", "kids_leave_e", "kids_paused", "kids_resume", "kids_min", "kids_hm", "kids_erase", "kids_hr", "kids_both", "kids_off_line", "kids_settings", "kids_no_pin", "kids_pin_foot", "ks_meta", "ks_on", "ks_on_sub", "ks_block", "ks_block_sub", "ks_block_noguard", "ks_time_h", "ks_weekday", "ks_weekend", "ks_minutes", "ks_nolimit", "ks_window", "ks_from", "ks_to", "ks_break", "ks_break_every", "ks_break_len", "ks_time_foot", "ks_apps", "ks_apps_sub", "ks_input", "ks_save", "ks_saved", "ks_invalid", "ks_for", "wx_temp", "ss_sleep", "hint_sleep", "power_off", "power_off_confirm", "power_off_done", "power_off_fail", "icon_more", "icon_more_hint", "icon_more_fail", "icon_search_ph", "icon_search_none"];
+const KEYS = ["screensaver", "screensaver_short", "ss_aerial", "ss_photos", "ss_clock", "focus", "focus_high", "focus_standard", "weather", "city_ph", "set", "upload_label", "feedback_h", "feedback_hint", "diag_show", "diag_copy", "diag_github", "hint_aerial", "hint_photos", "hint_clock", "g_live", "g_live_sub", "g_daily", "g_daily_sub", "g_photo", "g_builtin", "g_auto", "toast_wallpaper", "aria_delete", "confirm_delete", "wx_clear", "wx_partlycloudy", "wx_cloudy", "wx_fog", "wx_rain", "wx_snow", "wx_thunder", "wx_chosen", "wx_auto_btn", "toast_auto", "wx_guessed", "wx_none", "tag_source", "aria_rename", "toast_renamed", "toast_name_reset", "toast_rename_fail", "aria_reset_icon", "toast_icon_reset", "focus_hint_standard", "focus_hint_high", "daily_title", "daily_caption", "rotate_title", "rotate_caption", "empty_photos", "add_second", "toast_tv_updated", "sending_n", "toast_added", "toast_no_photos", "toast_send_fail", "toast_city_set", "toast_city_nf", "toast_set_fail", "toast_sending_icon", "toast_icon_set", "toast_icon_bad", "diag_collecting", "toast_diag_fail", "toast_copied", "toast_copy_manual", "language", "hint_follows", "ss_videos", "hint_videos", "videos_h", "videos_upload", "videos_hint", "videos_empty", "confirm_video_delete", "toast_videos_added", "toast_video_bad", "sending_video", "hint_system", "tab_home", "tab_more", "current_wp", "cancel", "save", "name_ph", "rename_hint", "change_icon", "this_tv", "folder_count", "folder_ph", "inputs_h", "inputs_hint", "rename_hint_app", "was_named", "arrange_hint", "arrange_unready", "hidden_h", "hidden_none", "hidden_locked", "show_app", "hide_app", "to_folder", "new_folder", "out_of_folder", "ungroup", "ungroup_confirm", "folder_hint", "toast_hidden", "toast_shown", "toast_in_folder", "toast_out_folder", "toast_ungrouped", "tab_looks", "looks_title", "show_on_home", "source_device", "source_plain", "source_device_hint", "tv_model", "sw_always", "sw_always_sub", "sw_weather", "sw_saver_time", "sw_saver_time_sub", "sw_saver_place", "sw_saver_place_sub", "g_source_sub", "icon_h", "icon_library", "icon_own", "icon_custom", "toast_icon_picked", "drop_hint", "drop_sub", "drop_none", "toast_diag_paste", "kids_h", "elders_h", "kids_used", "kids_left", "kids_nolimit", "kids_allowed", "kids_lock_day", "kids_lock_late", "kids_lock_break", "kids_pin_ph", "kids_unlock", "kids_wrong", "kids_need_pin", "kids_locked_foot", "kids_add", "kids_day", "kids_leave_k", "kids_leave_e", "kids_paused", "kids_resume", "kids_min", "kids_hm", "kids_erase", "kids_hr", "kids_both", "kids_off_line", "kids_settings", "kids_no_pin", "kids_pin_foot", "ks_meta", "ks_on", "ks_on_sub", "ks_block", "ks_block_sub", "ks_block_noguard", "ks_time_h", "ks_weekday", "ks_weekend", "ks_minutes", "ks_nolimit", "ks_window", "ks_from", "ks_to", "ks_break", "ks_break_every", "ks_break_len", "ks_time_foot", "ks_apps", "ks_apps_sub", "ks_input", "ks_save", "ks_saved", "ks_invalid", "ks_for", "wx_temp", "ss_sleep", "hint_sleep", "power_off", "power_off_confirm", "power_off_done", "power_off_fail", "icon_more", "icon_more_hint", "icon_more_fail", "icon_search_ph", "icon_search_none", "sky_h", "sw_sky_line", "sw_sky_line_sub", "sw_sun", "sw_sun_sub", "sw_sky_names", "sw_sky_names_sub", "sky_place", "sky_place_ph", "sky_place_city", "sky_place_exact", "sky_place_use_city", "toast_sky_place", "toast_sky_place_bad", "server_h", "sw_server", "server_heard", "server_never", "server_foot", "sw_over_apps", "sw_over_apps_sub", "plane_cards", "cards_notable", "cards_all", "cards_off", "sw_sat_cards", "sw_sat_cards_sub", "sw_info_cards", "sw_info_cards_sub", "card_corner", "corner_tl", "corner_tr", "corner_bl", "corner_br", "card_size", "size_s", "size_m", "size_l"];
 const TEXTS = {
  "zh": [
   "屏幕保护程序",
@@ -634,7 +669,45 @@ const TEXTS = {
   "图标库里所有的图，任何一张都能给这个 App 用。图片从 Aerial 官网加载，手机要能上网。",
   "图标库没加载出来：电视或手机连不上 Aerial 官网。",
   "搜索 App 名称或包名",
-  "没有找到。换个叫法试试，或者输入包名。"
+  "没有找到。换个叫法试试，或者输入包名。",
+  "天空",
+  "今晚的天空",
+  "大时钟下面的一行：流星雨、正在天上的行星、接下来的天象。",
+  "日出日落",
+  "在大时钟天气这一行的末尾。",
+  "天空中的名称",
+  "「山丘 · 随时间」在行星、月亮和流星雨所在的位置写上名称。",
+  "天空的位置",
+  "纬度, 经度",
+  "天空按天气城市（{place}）计算。要用你所在的准确位置，输入纬度和经度，比如 12.97, 77.59。",
+  "天空按 {place} 计算，只保存在这台电视上。",
+  "改用天气城市",
+  "天空的位置已设置",
+  "请输入纬度和经度，比如 12.97, 77.59",
+  "家庭服务器",
+  "家庭服务器功能",
+  "上次收到：{time}",
+  "还没有收到过",
+  "飞机、卫星和比赛比分来自家里的一台电脑（比如树莓派），它通过 ADB 发给这台电视。没有它，这些设置不起作用。今晚的天空、天空中的名称和日出日落由电视自己计算，不需要别的设备。",
+  "应用上的卡片",
+  "显示在你正在看的内容上。儿童模式的时间提醒总会显示。",
+  "飞机卡片",
+  "值得一看",
+  "全部",
+  "关",
+  "卫星卡片",
+  "能看到的空间站和星链卫星列车",
+  "比分和动态卡片",
+  "关键时刻，比如出局",
+  "卡片位置",
+  "左上",
+  "右上",
+  "左下",
+  "右下",
+  "卡片大小",
+  "小",
+  "中",
+  "大"
  ],
  "en": [
   "Screensaver",
@@ -844,7 +917,45 @@ const TEXTS = {
   "Every picture in the icon library; any of them can be this app's. They load from Aerial's website, so the phone needs the internet.",
   "The icon library did not load: the TV or the phone cannot reach Aerial's website.",
   "Search an app name or package",
-  "Nothing found. Try another name for it, or its package name."
+  "Nothing found. Try another name for it, or its package name.",
+  "Sky",
+  "Tonight's sky",
+  "A line under the large clock: a meteor shower, the planets that are up, what is next.",
+  "Sunrise and sunset",
+  "At the end of the large clock's weather row.",
+  "Names in the sky",
+  "“Hills, Through the Day” names the planets, the Moon and a meteor shower where they are.",
+  "Sky location",
+  "Latitude, longitude",
+  "The sky is worked out for the weather city ({place}). For your exact spot, type its latitude and longitude, such as 12.97, 77.59.",
+  "The sky is worked out for {place}, kept on this TV only.",
+  "Use the weather city",
+  "Sky location set",
+  "Type latitude and longitude, such as 12.97, 77.59",
+  "Home server",
+  "Home server features",
+  "Last message: {time}",
+  "Nothing received yet",
+  "Planes, satellites and live scores come from a computer at home, such as a Raspberry Pi, that sends them to this TV over ADB. Without one these settings do nothing. Tonight's sky, its names and sunrise are worked out on the TV and need nothing else.",
+  "Cards over apps",
+  "Over what you are watching. Kids mode's time warnings always show.",
+  "Plane cards",
+  "Notable",
+  "All",
+  "Off",
+  "Satellite cards",
+  "Space stations and Starlink trains you can see",
+  "Score and update cards",
+  "Key moments, such as a wicket",
+  "Card position",
+  "Top left",
+  "Top right",
+  "Bottom left",
+  "Bottom right",
+  "Card size",
+  "Small",
+  "Medium",
+  "Large"
  ],
  "ru": [
   "Заставка",
@@ -1054,7 +1165,45 @@ const TEXTS = {
   "Все картинки библиотеки значков; любую можно назначить этому приложению. Они загружаются с сайта Aerial, телефону нужен интернет.",
   "Библиотека значков не загрузилась: телевизор или телефон не может связаться с сайтом Aerial.",
   "Найти по названию или пакету",
-  "Ничего не найдено. Попробуйте другое название или имя пакета."
+  "Ничего не найдено. Попробуйте другое название или имя пакета.",
+  "Небо",
+  "Небо сегодня",
+  "Строка под большими часами: метеорный поток, планеты на небе, что будет дальше.",
+  "Восход и закат",
+  "В конце строки погоды под большими часами.",
+  "Названия на небе",
+  "«Hills, Through the Day» подписывает планеты, Луну и метеорный поток там, где они находятся.",
+  "Место для неба",
+  "Широта, долгота",
+  "Небо рассчитывается для города погоды ({place}). Для точного места введите широту и долготу, например 12.97, 77.59.",
+  "Небо рассчитывается для {place}; это хранится только на этом телевизоре.",
+  "Использовать город погоды",
+  "Место для неба задано",
+  "Введите широту и долготу, например 12.97, 77.59",
+  "Домашний сервер",
+  "Функции домашнего сервера",
+  "Последнее сообщение: {time}",
+  "Пока ничего не получено",
+  "Самолёты, спутники и счёт матчей приходят с домашнего компьютера, например Raspberry Pi, который отправляет их на этот телевизор по ADB. Без него эти настройки ничего не делают. Небо сегодня, названия на небе и восход телевизор рассчитывает сам.",
+  "Карточки поверх приложений",
+  "Поверх того, что вы смотрите. Предупреждения детского режима о времени показываются всегда.",
+  "Карточки самолётов",
+  "Заметные",
+  "Все",
+  "Выкл.",
+  "Карточки спутников",
+  "Видимые космические станции и поезда Starlink",
+  "Карточки счёта и новостей",
+  "Ключевые моменты, например взятая калитка",
+  "Положение карточек",
+  "Вверху слева",
+  "Вверху справа",
+  "Внизу слева",
+  "Внизу справа",
+  "Размер карточек",
+  "Маленький",
+  "Средний",
+  "Большой"
  ],
  "uk": [
   "Заставка",
@@ -1264,7 +1413,45 @@ const TEXTS = {
   "Усі картинки бібліотеки значків; будь-яку можна призначити цьому застосунку. Вони завантажуються з сайту Aerial, телефону потрібен інтернет.",
   "Бібліотека значків не завантажилася: телевізор або телефон не може з'єднатися із сайтом Aerial.",
   "Знайти за назвою або пакетом",
-  "Нічого не знайдено. Спробуйте іншу назву або назву пакета."
+  "Нічого не знайдено. Спробуйте іншу назву або назву пакета.",
+  "Небо",
+  "Небо сьогодні",
+  "Рядок під великим годинником: метеорний потік, планети на небі, що буде далі.",
+  "Схід і захід сонця",
+  "Наприкінці рядка погоди під великим годинником.",
+  "Назви на небі",
+  "«Hills, Through the Day» підписує планети, Місяць і метеорний потік там, де вони є.",
+  "Місце для неба",
+  "Широта, довгота",
+  "Небо розраховується для міста погоди ({place}). Для точного місця введіть широту й довготу, наприклад 12.97, 77.59.",
+  "Небо розраховується для {place}; це зберігається лише на цьому телевізорі.",
+  "Використати місто погоди",
+  "Місце для неба задано",
+  "Введіть широту й довготу, наприклад 12.97, 77.59",
+  "Домашній сервер",
+  "Функції домашнього сервера",
+  "Останнє повідомлення: {time}",
+  "Ще нічого не отримано",
+  "Літаки, супутники й рахунок матчів надходять із домашнього комп’ютера, наприклад Raspberry Pi, який надсилає їх на цей телевізор через ADB. Без нього ці налаштування нічого не роблять. Небо сьогодні, назви на небі та схід сонця телевізор розраховує сам.",
+  "Картки поверх застосунків",
+  "Поверх того, що ви дивитеся. Попередження дитячого режиму про час показуються завжди.",
+  "Картки літаків",
+  "Помітні",
+  "Усі",
+  "Вимк.",
+  "Картки супутників",
+  "Видимі космічні станції й потяги Starlink",
+  "Картки рахунку й новин",
+  "Ключові моменти, наприклад узята хвіртка",
+  "Положення карток",
+  "Угорі ліворуч",
+  "Угорі праворуч",
+  "Унизу ліворуч",
+  "Унизу праворуч",
+  "Розмір карток",
+  "Малий",
+  "Середній",
+  "Великий"
  ],
  "kk": [
   "Экран қорғаушы",
@@ -1474,7 +1661,45 @@ const TEXTS = {
   "Белгішелер кітапханасындағы барлық сурет; кез келгенін осы қолданбаға беруге болады. Олар Aerial сайтынан жүктеледі, телефонға интернет керек.",
   "Белгішелер кітапханасы жүктелмеді: теледидар не телефон Aerial сайтына қосыла алмайды.",
   "Қолданба атауын не бумасын іздеу",
-  "Ештеңе табылмады. Басқа атауын не бума атауын жазып көріңіз."
+  "Ештеңе табылмады. Басқа атауын не бума атауын жазып көріңіз.",
+  "Аспан",
+  "Бүгінгі аспан",
+  "Үлкен сағат астындағы жол: метеор ағыны, аспандағы планеталар, алдағы оқиға.",
+  "Күннің шығуы мен батуы",
+  "Үлкен сағаттың ауа райы жолының соңында.",
+  "Аспандағы атаулар",
+  "«Hills, Through the Day» планеталардың, Айдың және метеор ағынының атауларын олар тұрған жерге жазады.",
+  "Аспан орны",
+  "Ендік, бойлық",
+  "Аспан ауа райы қаласы ({place}) бойынша есептеледі. Нақты орын үшін ендік пен бойлықты жазыңыз, мысалы 12.97, 77.59.",
+  "Аспан {place} бойынша есептеледі; бұл тек осы теледидарда сақталады.",
+  "Ауа райы қаласын қолдану",
+  "Аспан орны орнатылды",
+  "Ендік пен бойлықты жазыңыз, мысалы 12.97, 77.59",
+  "Үй сервері",
+  "Үй сервері функциялары",
+  "Соңғы хабар: {time}",
+  "Әзірге ештеңе келмеді",
+  "Ұшақтар, жерсеріктер және матч есебі үйдегі компьютерден (мысалы, Raspberry Pi) ADB арқылы осы теледидарға келеді. Онсыз бұл баптаулар ештеңе істемейді. Бүгінгі аспанды, аспандағы атауларды және күннің шығуын теледидар өзі есептейді.",
+  "Қолданбалар үстіндегі карталар",
+  "Сіз көріп отырған нәрсенің үстінде. Балалар режимінің уақыт ескертулері әрқашан көрсетіледі.",
+  "Ұшақ карталары",
+  "Назар аударарлық",
+  "Барлығы",
+  "Өшік",
+  "Жерсерік карталары",
+  "Көрінетін ғарыш станциялары мен Starlink пойыздары",
+  "Есеп пен жаңалық карталары",
+  "Маңызды сәттер, мысалы, уикет",
+  "Карта орны",
+  "Жоғарғы сол",
+  "Жоғарғы оң",
+  "Төменгі сол",
+  "Төменгі оң",
+  "Карта өлшемі",
+  "Кіші",
+  "Орташа",
+  "Үлкен"
  ]
 };
 const LANGS = Object.keys(TEXTS);
@@ -1865,7 +2090,74 @@ async function setting(sw) {
   } catch (e) { sw.checked = !on; toast(t('toast_set_fail')); }
   sw.disabled = false;
 }
-['#swSaverTime', '#swSaverPlace', '#swWeather'].forEach(id => $(id).onchange = () => setting($(id)));
+['#swSaverTime', '#swSaverPlace', '#swWeather', '#swSkyLine', '#swSun', '#swSkyNames', '#swServer', '#swOverApps', '#swSatCards', '#swInfoCards'].forEach(id => $(id).onchange = () => setting($(id)));
+
+/* Sky and home server: shown as on the TV, a row only where it changes something. */
+const CHOICES = {
+  planeCards: [['notable', 'cards_notable'], ['all', 'cards_all'], ['off', 'cards_off']],
+  cardCorner: [['top_left', 'corner_tl'], ['top_right', 'corner_tr'], ['bottom_left', 'corner_bl'], ['bottom_right', 'corner_br']],
+  cardSize: [['small', 'size_s'], ['medium', 'size_m'], ['large', 'size_l']],
+};
+for (const [key, options] of Object.entries(CHOICES)) {
+  const sel = $('#' + key);
+  for (const [value, label] of options) { const o = document.createElement('option'); o.value = value; o.textContent = t(label); sel.appendChild(o); }
+  sel.onchange = async () => {
+    const value = sel.value;
+    try {
+      const next = await api('api/choice', { key, value });
+      if (!next.saved) throw new Error('not saved');
+      take(next); toast(t('toast_tv_updated'));
+    } catch (e) { renderSky(); toast(t('toast_set_fail')); }
+  };
+}
+function renderSky() {
+  const sky = state.sky || {};
+  $('#swSkyLine').checked = sky.line !== false;
+  $('#swSun').checked = sky.sun !== false;
+  $('#swSkyNames').checked = sky.names !== false;
+  $('#skyLineRow').hidden = !sky.largeClock;
+  $('#sunRow').hidden = !(sky.largeClock && state.showWeather !== false);
+  $('#skyNamesRow').hidden = !sky.showsSky;
+  $('#skyRows').hidden = $('#skyLineRow').hidden && $('#sunRow').hidden && $('#skyNamesRow').hidden;
+  const place = sky.place || {};
+  const hint = $('#skyPlaceHint'); hint.replaceChildren();
+  if (place.exact) {
+    $('#skyPlaceNow').textContent = `${place.lat}, ${place.lon}`;
+    hint.append(t('sky_place_exact', { place: `${place.lat}, ${place.lon}` }) + ' ');
+    const b = el('button', 'link', t('sky_place_use_city'));
+    b.onclick = () => setSkyPlace('');
+    hint.append(b);
+  } else {
+    $('#skyPlaceNow').textContent = (state.weather || {}).place || '—';
+    hint.textContent = t('sky_place_city', { place: (state.weather || {}).place || '—' });
+  }
+  const srv = state.server || {};
+  $('#swServer').checked = srv.on !== false;
+  $('#serverHeard').textContent = srv.heard ? t('server_heard', { time: new Date(srv.heard).toLocaleString(LANG, { dateStyle: 'medium', timeStyle: 'short' }) }) : t('server_never');
+  $('#overAppsRow').hidden = srv.on === false;
+  $('#swOverApps').checked = srv.overApps !== false;
+  $('#cardRows').hidden = srv.on === false || srv.overApps === false;
+  $('#swSatCards').checked = srv.satellites !== false;
+  $('#swInfoCards').checked = srv.info !== false;
+  $('#cardCornerRow').hidden = $('#cardSizeRow').hidden = !srv.canShowCards;
+  for (const key of Object.keys(CHOICES)) {
+    const v = srv[key]; $('#' + key).value = v;
+    const o = CHOICES[key].find(([value]) => value === v);
+    $('#' + key + 'Name').textContent = o ? t(o[1]) : '';
+  }
+}
+async function setSkyPlace(place) {
+  const btn = $('#skyPlaceBtn'); btn.disabled = true; $('#skyPlace').blur();
+  try {
+    const next = await api('api/sky/place', { place });
+    take(next);
+    if (!next.saved) toast(t('toast_sky_place_bad'));
+    else { $('#skyPlace').value = ''; toast(t(place ? 'toast_sky_place' : 'toast_auto')); }
+  } catch (e) { toast(t('toast_set_fail')); }
+  btn.disabled = !$('#skyPlace').value.trim();
+}
+$('#skyPlace').oninput = () => $('#skyPlaceBtn').disabled = !$('#skyPlace').value.trim();
+$('#skyPlaceForm').onsubmit = e => { e.preventDefault(); const v = $('#skyPlace').value.trim(); if (v) setSkyPlace(v); };
 document.querySelectorAll('#focus [data-style]').forEach(b => b.onclick = async () => {
   if (b.dataset.style === state.focusStyle) return;
   try { take(await api('api/focus', { style: b.dataset.style })); toast(t('toast_tv_updated')); } catch (e) { toast(t('toast_set_fail')); }
@@ -2568,6 +2860,7 @@ function render() {
   renderWallpapers();
   renderScreensaver();
   renderMore();
+  renderSky();
   renderInputs();
   renderArrange(false);
 }

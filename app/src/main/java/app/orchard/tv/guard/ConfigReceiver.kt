@@ -176,10 +176,37 @@ class ConfigReceiver : BroadcastReceiver() {
             "show_all_names" to AerialSettings::chooseShowAllNames,
             "screensaver_clock" to AerialSettings::chooseScreensaverClock,
             "screensaver_caption" to AerialSettings::chooseScreensaverCaption,
+            // Personalize's sky and home server rows (docs/HOME-SERVER.md).
+            "sky_line" to AerialSettings::chooseSkyLine,
+            "sky_names" to AerialSettings::chooseSkyNames,
+            "sun_times" to AerialSettings::chooseSunTimes,
+            "home_server" to AerialSettings::chooseHomeServer,
+            "over_apps" to AerialSettings::chooseOverApps,
+            "satellite_cards" to AerialSettings::chooseSatelliteCards,
+            "info_cards" to AerialSettings::chooseInfoCards,
         ).filterKeys { intent.hasExtra(it) }
         if (layout.isNotEmpty()) {
             AerialSettings.init(context)
             layout.forEach { (key, choose) -> choose(intent.getBooleanExtra(key, false)) }
+        }
+        // ... --es plane_cards all|notable|off --es card_corner top_left|top_right|bottom_left|bottom_right
+        //     --es card_size small|medium|large   (the home server's cards over apps, as in Personalize;
+        //                                 the reply says what is set, a word it does not know changes nothing)
+        val cardChoices = listOf("plane_cards", "card_corner", "card_size").filter { intent.hasExtra(it) }
+        var cardReply: String? = null
+        if (cardChoices.isNotEmpty()) {
+            AerialSettings.init(context)
+            intent.getStringExtra("plane_cards")?.let { k -> app.orchard.tv.settings.PlaneCards.of(k)?.let(AerialSettings::choosePlaneCards) }
+            intent.getStringExtra("card_corner")?.let { k -> app.orchard.tv.settings.CardCorner.of(k)?.let(AerialSettings::chooseCardCorner) }
+            intent.getStringExtra("card_size")?.let { k -> app.orchard.tv.settings.CardSize.of(k)?.let(AerialSettings::chooseCardSize) }
+            cardReply = "plane_cards=${AerialSettings.planeCards.key} card_corner=${AerialSettings.cardCorner.key} card_size=${AerialSettings.cardSize.key}"
+        }
+        // ... --ei heard_m 5000   (how near in a straight line a plane must be to count as heard, so that
+        //                                 it gets a card each pass; CardRules.HEARD_M unless set; 0 goes back to it)
+        if (intent.hasExtra("heard_m")) {
+            AerialSettings.init(context)
+            AerialSettings.chooseHeardMeters(intent.getIntExtra("heard_m", 0))
+            cardReply = (cardReply?.let { "$it " } ?: "") + "heard_m=${AerialSettings.heardMeters}"
         }
         if (intent.hasExtra("preview_apps")) AerialSettings.previewApps = intent.getIntExtra("preview_apps", 0).coerceAtLeast(0)
         if (intent.hasExtra("home_columns")) {
@@ -236,7 +263,9 @@ class ConfigReceiver : BroadcastReceiver() {
         //     --es info_event clear [--es id <match>]   (one line, or all of them)
         //                                 (sent by the owner's Raspberry Pi: a line under the clock until
         //                                 ttl seconds pass, two at most, newest first; with banner, also
-        //                                 over the app in front, one a minute at most)
+        //                                 over the app in front, one a minute at most. Ignored while
+        //                                 Personalize's home server is off; the card follows its card
+        //                                 rows, CardRules. See docs/HOME-SERVER.md)
         intent.getStringExtra("info_event")?.let { kind ->
             val id = intent.getStringExtra("id")?.takeIf { it.isNotBlank() }
             val now = System.currentTimeMillis()
@@ -245,6 +274,9 @@ class ConfigReceiver : BroadcastReceiver() {
                 resultData = "info_event=clear ${id ?: "all"}"
                 return
             }
+            AerialSettings.init(context)
+            AerialSettings.noteHomeServer(now)
+            if (!AerialSettings.homeServer) { resultData = "info_event=$kind ignored: home server is off in Personalize"; return }
             val text = intent.getStringExtra("text")?.takeIf { it.isNotBlank() }
             if (text == null) { resultData = "info_event: no text"; return }
             val line = app.orchard.tv.info.InfoLines.Line(
@@ -252,8 +284,8 @@ class ConfigReceiver : BroadcastReceiver() {
             )
             app.orchard.tv.info.InfoLines.put(line)
             val elapsed = android.os.SystemClock.elapsedRealtime()
-            val banner = intent.getBooleanExtra("banner", false) && !HomeGuardService.homeInFront &&
-                elapsed - lastInfoBanner > 60_000L
+            val banner = CardRules.allowed(CardRules.Kind.Info, intent.getBooleanExtra("banner", false)) &&
+                !HomeGuardService.homeInFront && elapsed - lastInfoBanner > 60_000L
             if (banner) {
                 val mark = app.orchard.tv.info.InfoLines.mark(kind)
                 fun unmarked(t: String) = mark?.let { t.removePrefix(it).trim() } ?: t
@@ -271,14 +303,25 @@ class ConfigReceiver : BroadcastReceiver() {
         // ... --es sky_event plane --es name 'IndiGo 6E 2135' [--es from Bengaluru --es to Delhi]
         //       --ei alt_m 2400 --ef bearing 45 [--es type A320] [--ez notable true] --ei ttl 60
         //       [--es from_code BLR --es to_code DEL --ei elev 18 --es reason big_jet --es vs up|down]   (for the card)
-        //     --es sky_event iss --ei in_min 8 --ef bearing 260 [--ez notable true] [--ei max_alt 67] --ei ttl 600   (0 min: overhead now)
+        //     --es sky_event iss|tiangong|starlink --ei in_min 8 --ef bearing 260 [--ez notable true] [--ei max_alt 67]
+        //       [--ei elev 34] [--ei count 40] --ei ttl 600   (0 min: passing now, bearing and elev where it
+        //                                 is; count: a Starlink train's satellites, for its card)
         //     --es sky_event clear
         //                                 (sent by the owner's Raspberry Pi, which watches ADS-B and the
         //                                 ISS: a line under the clock until ttl seconds pass; a notable
-        //                                 one also as a card over the app in front: a plane one per 10 minutes
-        //                                 (3 for a very low one), the ISS each time the Pi says notable,
-        //                                 which it does twice a pass: 5 minutes before and overhead)
+        //                                 one also as a card over the app in front: a plane the owner can hear
+        //                                 (CardRules.heard; [--ez heard true] [--es hex <icao>] from the Pi) every
+        //                                 time, once a pass; another notable plane one per 10 minutes; the ISS
+        //                                 each time the Pi says notable,
+        //                                 which it does twice a pass: 5 minutes before and overhead.
+        //                                 Ignored while Personalize's home server is off; cards follow
+        //                                 CardRules: plane cards "all" also card a plane not notable)
         intent.getStringExtra("sky_event")?.let { kind ->
+            AerialSettings.init(context)
+            if (kind != "clear") {
+                AerialSettings.noteHomeServer(System.currentTimeMillis())
+                if (!AerialSettings.homeServer) { resultData = "sky_event=$kind ignored: home server is off in Personalize"; return }
+            }
             val until = System.currentTimeMillis() + intent.getIntExtra("ttl", 60).coerceIn(5, 3600) * 1000L
             val bearing = intent.getFloatExtra("bearing", 0f).toDouble()
             val event = when (kind) {
@@ -295,25 +338,43 @@ class ConfigReceiver : BroadcastReceiver() {
                     reason = intent.getStringExtra("reason")?.takeIf { it.isNotBlank() },
                     vertical = intent.getStringExtra("vs")?.takeIf { it == "up" || it == "down" },
                 )
-                "iss" -> app.orchard.tv.sky.SkyEvent.Iss(
-                    intent.getIntExtra("in_min", 0), bearing, intent.getBooleanExtra("notable", false), until,
-                    maxAltitude = if (intent.hasExtra("max_alt")) intent.getIntExtra("max_alt", 0) else null,
-                )
-                else -> null
+                else -> app.orchard.tv.sky.SkyEvent.Body.of(kind)?.let { body ->
+                    app.orchard.tv.sky.SkyEvent.Satellite(
+                        body, intent.getIntExtra("in_min", 0), bearing, intent.getBooleanExtra("notable", false), until,
+                        maxAltitude = if (intent.hasExtra("max_alt")) intent.getIntExtra("max_alt", 0) else null,
+                        elevation = if (intent.hasExtra("elev")) intent.getIntExtra("elev", 0) else null,
+                        count = if (intent.hasExtra("count")) intent.getIntExtra("count", 0) else null,
+                    )
+                }
             }
             app.orchard.tv.sky.SkyEvents.current = event
             val text = event?.let { app.orchard.tv.sky.Tonight.eventText(context, it) }
             val now = android.os.SystemClock.elapsedRealtime()
-            // A very low plane (the owner's favourite: the ones heard from the house) after 3 minutes.
-            val gap = if ((event as? app.orchard.tv.sky.SkyEvent.Plane)?.reason == "very_low") 3 * 60_000L else 10 * 60_000L
-            val banner = event != null && event.notable && !HomeGuardService.homeInFront &&
-                (event is app.orchard.tv.sky.SkyEvent.Iss || now - lastSkyBanner > gap)
+            // A plane the owner can hear gets its card every time, once a pass (CardRules.heard): known
+            // by its ICAO hex if the server sends one, else by its name, flight and type. Any other
+            // plane the server marks notable, one card per 10 minutes.
+            val plane = event as? app.orchard.tv.sky.SkyEvent.Plane
+            val heard = plane != null && CardRules.heard(
+                plane.altitudeM, plane.elevation, plane.reason, intent.getBooleanExtra("heard", false), AerialSettings.heardMeters,
+            )
+            val planeKey = plane?.let { p ->
+                intent.getStringExtra("hex")?.takeIf { it.isNotBlank() }?.lowercase()
+                    ?: listOf(p.name, intent.getStringExtra("flight").orEmpty(), p.type.orEmpty()).joinToString("|")
+            }
+            val due = when {
+                event is app.orchard.tv.sky.SkyEvent.Satellite -> true
+                heard && planeKey != null -> CardRules.heardDue(heardCards, planeKey, now)
+                else -> now - lastSkyBanner > CardRules.PASS_MS
+            }
+            val cardKind = if (plane != null) CardRules.Kind.Plane else CardRules.Kind.Satellite
+            val banner = event != null && CardRules.allowed(cardKind, event.notable, heard) && !HomeGuardService.homeInFront && due
             // The card where it can be drawn (Android 8+), the plain banner before.
             if (banner && text != null && (HomeGuardService.showSkyCard(event!!) ||
-                    HomeGuardService.showBanner((if (event is app.orchard.tv.sky.SkyEvent.Plane) "\u2708\uFE0E  " else "\u2726  ") + text))) {
-                if (event is app.orchard.tv.sky.SkyEvent.Plane) lastSkyBanner = now
+                    HomeGuardService.showBanner((if (plane != null) "\u2708\uFE0E  " else "\u2726  ") + text))) {
+                if (plane != null) lastSkyBanner = now
+                if (heard && planeKey != null) heardCards[planeKey] = now
             }
-            resultData = "sky_event=$kind banner=$banner ${text.orEmpty()}"
+            resultData = "sky_event=$kind banner=$banner heard=$heard ${text.orEmpty()}"
             return
         }
         // ... --es sky_place '12.9716,77.5946'   (the exact place the sky is worked out for, latitude and
@@ -323,6 +384,7 @@ class ConfigReceiver : BroadcastReceiver() {
         intent.getStringExtra("sky_place")?.let { text ->
             Wallpapers.init(context)
             val ok = app.orchard.tv.sky.SkyPlace.set(context, text)
+            if (ok) Wallpapers.skyPlaceChanged()
             val (lat, lon) = app.orchard.tv.wallpaper.SkyHills.place()
             resultData = "sky_place=$lat,$lon${if (ok) "" else " (not changed: '$text' is not 'lat,lon')"}"
             return
@@ -395,13 +457,18 @@ class ConfigReceiver : BroadcastReceiver() {
             HomeGuardService.refreshCecHome()
         }
         GuardSetup.ensureEnabled(context)
-        resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
+        // After what the card settings above said, which this line would otherwise replace.
+        resultData = (cardReply?.let { "$it " } ?: "") +
+            "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
             (GuardSetup.keepAdbEnded(context)?.let { " keep_adb_ended=($it)" } ?: "")
     }
 
     private companion object {
-        /** When a plane's card last showed over an app, in elapsed time: one per 10 minutes (3 for a very low one). */
+        /** When a plane's card last showed over an app, in elapsed time: one per 10 minutes, for a plane not heard. */
         @Volatile var lastSkyBanner = Long.MIN_VALUE / 2
+
+        /** Heard planes that had their card, by hex (or name, flight and type), when (elapsed): one card a pass. Main thread only. */
+        val heardCards = HashMap<String, Long>()
 
         /** When an info line's banner last showed, in elapsed time: one a minute. */
         @Volatile var lastInfoBanner = Long.MIN_VALUE / 2
