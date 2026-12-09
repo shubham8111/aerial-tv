@@ -173,6 +173,22 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = startReal(null)
     }
 
+    /**
+     * Home's real start waited for the unlock broadcast, which came about 2 s after the user was
+     * unlocked, the system busy with its boot: on the TCL G10 (Android 14, 2026-12-09, three boots)
+     * the user was unlocked about 21 s after power-on and the start came 2.0 s later each time.
+     * Looking every 200 ms while the backdrop is up starts it as soon as the user is unlocked.
+     */
+    private val unlockPoll = object : Runnable {
+        override fun run() {
+            if (!locked || realStarted || isFinishing) return
+            if (GuardSetup.isUserUnlocked(this@MainActivity)) {
+                DiagLog.i("unlock seen by the $UNLOCK_POLL_MS ms poll")
+                startReal(null)
+            } else window.decorView.postDelayed(this, UNLOCK_POLL_MS)
+        }
+    }
+
     private fun showLocked() {
         locked = true
         DiagLog.i("onCreate before the user is unlocked; showing the kept backdrop")
@@ -181,7 +197,7 @@ class MainActivity : ComponentActivity() {
         window.setBackgroundDrawable(picture?.let { BitmapDrawable(resources, it) } ?: ColorDrawable(Color.BLACK))
         ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_EXPORTED)
         // Unlocked between the check and the registration.
-        if (GuardSetup.isUserUnlocked(this)) startReal(null)
+        if (GuardSetup.isUserUnlocked(this)) startReal(null) else window.decorView.postDelayed(unlockPoll, UNLOCK_POLL_MS)
     }
 
     private var realStarted = false
@@ -429,6 +445,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        window.decorView.removeCallbacks(unlockPoll)
         if (locked) runCatching { unregisterReceiver(unlocked) }
         runCatching { unregisterReceiver(screenOnReceiver) }
         runCatching { unregisterReceiver(externalAppsReceiver) }
@@ -912,6 +929,9 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (locked) return super.dispatchKeyEvent(event)
+        // Home is getting ready (loading state, tiles hidden): a press would move focus over tiles
+        // nobody sees. Home and Back still go through; the view model ends the state by itself.
+        if (!vm.ready && event.keyCode in LOADING_KEYS) return true
         if (event.keyCode == dreamWokeKey) {
             DiagLog.i("key ${KeyEvent.keyCodeToString(event.keyCode)} #${event.repeatCount} is the rest of the press that woke the dream")
             if (event.action == KeyEvent.ACTION_UP) { dreamWokeKey = -1; return true }
@@ -1350,6 +1370,15 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** The keys swallowed while Home is getting ready. */
+        private val LOADING_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        )
+
+        /** How often the locked boot looks for the unlock; see unlockPoll. */
+        private const val UNLOCK_POLL_MS = 200L
+
         /** How long the film waits for Aerial to come back from Home's bounce (MFTR0: 120-290 ms). */
         private const val HOME_BOUNCE_MS = 500L
 

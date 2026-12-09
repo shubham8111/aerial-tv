@@ -87,6 +87,9 @@ private const val LEADING_TILES = 13
 /** Time since boot at which the app list is looked at again; see HomeViewModel.catchUpAfterBoot. */
 private val BOOT_CATCH_UP_MS = listOf(60_000L, 180_000L)
 
+/** The longest Home keeps its loading state after the apps are in; see [HomeViewModel.ready]. */
+private const val READY_MAX_MS = 6_000L
+
 class HomeViewModel(app: Application) : AndroidViewModel(app) {
     private val context get() = getApplication<Application>()
     private val store = LayoutStore(app)
@@ -108,6 +111,29 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     /** A folder's tile picture with the apps it was made from, so it is redrawn only when they change. */
     private val folderArt = HashMap<String, Pair<List<TileArt>, TileArt>>()
     var loaded by mutableStateOf(false); private set
+
+    /**
+     * Home is ready to use: the apps are in, their pictures are made (also the top row's at the
+     * focused size) and Control Center and Personalize are drawn once. Until then Home shows its
+     * loading state (the wallpaper, a spinner) and the D-pad does nothing, so what the boot's work
+     * is still doing never lands on a frame the owner is using. Always set by [READY_MAX_MS] at the
+     * latest. Once true it stays true for the life of this view model.
+     */
+    var ready by mutableStateOf(false); private set
+
+    /** The tiles' pictures are made, the final list's (see [morePending]) and the top row's focused. */
+    var facesReady by mutableStateOf(false); private set
+
+    /** A second pass for the tiles left as placeholders on a cold start is still to come. */
+    private var morePending = false
+
+    fun markReady() {
+        if (ready) return
+        ready = true
+        DiagLog.i("Home ready ${SystemClock.uptimeMillis() - readyFrom} ms after the apps loaded")
+    }
+
+    private var readyFrom = 0L
 
     var overlay by mutableStateOf<Overlay>(Overlay.None)
     var movingKey by mutableStateOf<String?>(null); private set
@@ -286,6 +312,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // A cold start reads only the first rows' tiles whole; the rest follow just after.
             val first: ((Set<String>) -> Set<String>)? = if (loaded) null else { installed -> store.leading(LEADING_TILES, installed) }
             all = AppCatalog.load(ctx, first)
+            if (!loaded) morePending = all.any { it.art.placeholder }
             // Where it went: waiting for a thread, the package queries, the tiles, then waiting for
             // the main thread (busy with Home's first frames on a cold start).
             val (from, queried, done) = AppCatalog.lastTiming
@@ -300,6 +327,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 DiagLog.i("Home loaded: ${apps.size} tiles, ${sources.size} inputs, ${SystemClock.uptimeMillis() - started} ms")
                 catchUpAfterBoot()
             }
+            if (!loaded) {
+                readyFrom = SystemClock.uptimeMillis()
+                // However it goes, Home is usable by then.
+                viewModelScope.launch { delay(READY_MAX_MS); markReady() }
+            }
             loaded = true
             // Counted from this load's own list: a second Home (the guard starting MainActivity
             // again just after a cold start, Xiaomi MiTV-MFTR0) loads at the same time, and a count
@@ -309,6 +341,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             if (waiting > 0) {
                 val rest = SystemClock.uptimeMillis()
                 all = AppCatalog.load(ctx)
+                morePending = false
                 arrange()
                 prepareFaces()
                 DiagLog.i("$waiting more tiles in ${SystemClock.uptimeMillis() - rest} ms")
@@ -347,8 +380,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             val started = SystemClock.uptimeMillis()
             prepareFaces(shown)
             DiagLog.i("tile faces in ${SystemClock.uptimeMillis() - started} ms")
-            delay(1_000)
+            // Before Home is shown the top row's focused faces follow at once: made a second later
+            // they landed on the first presses of the remote.
+            if (ready) delay(1_000)
             prepareFaces(row, focused = true)
+            if (!morePending) facesReady = true
         }
     }
 

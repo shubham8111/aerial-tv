@@ -39,7 +39,7 @@ object DiagLog {
 
     fun setEnabled(context: Context, on: Boolean) {
         setOption(context, "diag", on)
-        if (on) init(context) else file = null
+        if (on) init(context) else { file = null; starting = false }
     }
 
     /**
@@ -83,44 +83,53 @@ object DiagLog {
     fun clearOption(context: Context, key: String) = prefs(context).edit().remove(key).apply()
     private fun prefs(context: Context) = context.getSharedPreferences("system", Context.MODE_PRIVATE)
 
+    @Volatile private var starting = false
+
     fun init(context: Context) {
-        if (file != null || !enabled(context)) return
-        val dir = context.getExternalFilesDir(null) ?: context.filesDir
-        val f = File(dir, "aerial-diag.log")
-        // The lines from before the file: a boot's while the user was still locked, when the
-        // preference saying the file is wanted cannot be read yet. XGIMI RS Pro 2 (Android 9) stayed
-        // black at boot, logcat cannot be read there, and the file began at the rescue (issue #1391).
-        val earlier = synchronized(lines) { lines.toList() }
-        if (earlier.isNotEmpty()) {
-            writer.execute {
+        if (starting || file != null || !enabled(context)) return
+        starting = true
+        val app = context.applicationContext
+        // On the writer thread: getExternalFilesDir waited 1.9 s on the main thread right after the
+        // unlock, with the system still busy with its boot (TCL G10, Android 14, 2026-12-09), and Home's
+        // first frames waited for it.
+        writer.execute {
+            val f = runCatching { File(app.getExternalFilesDir(null) ?: app.filesDir, "aerial-diag.log") }.getOrNull()
+            if (f == null) { starting = false; return@execute }
+            // The lines from before the file: a boot's while the user was still locked, when the
+            // preference saying the file is wanted cannot be read yet. XGIMI RS Pro 2 (Android 9) stayed
+            // black at boot, logcat cannot be read there, and the file began at the rescue (issue #1391).
+            // Taken in the same step as the file is set, so no line is written twice or missed.
+            val earlier = synchronized(lines) { file = f; lines.toList() }
+            if (earlier.isNotEmpty()) {
                 runCatching {
                     val fresh = !f.exists()
                     f.appendText(earlier.joinToString("\n", prefix = "-- earlier in this process:\n", postfix = "\n"))
                     if (fresh) f.setReadable(true, false)
                 }
             }
+            i("log file ${f.absolutePath}")
         }
-        file = f
-        i("log file ${f.absolutePath}")
     }
 
     fun i(message: String) {
         Log.i(TAG, message)
         // SimpleDateFormat is not thread-safe; lines come from the main thread and the player's.
+        var f: File? = null
         val line = synchronized(lines) {
+            f = file
             "${stamp.format(Date())} +${SystemClock.uptimeMillis()} $message".also {
                 lines.addLast(it)
                 while (lines.size > KEEP) lines.removeFirst()
             }
         }
-        val f = file ?: return
+        val target = f ?: return
         writer.execute {
             runCatching {
-                if (f.length() > FILE_LIMIT) f.renameTo(File(f.parentFile, "aerial-diag.old.log"))
-                val fresh = !f.exists()
-                f.appendText(line + "\n")
+                if (target.length() > FILE_LIMIT) target.renameTo(File(target.parentFile, "aerial-diag.old.log"))
+                val fresh = !target.exists()
+                target.appendText(line + "\n")
                 // Created 0600 on Xiaomi MiTV-MFTR0 (Android 14), which adb pull could not read.
-                if (fresh) f.setReadable(true, false)
+                if (fresh) target.setReadable(true, false)
             }
         }
     }

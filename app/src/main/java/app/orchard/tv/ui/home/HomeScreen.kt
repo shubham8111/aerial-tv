@@ -14,6 +14,16 @@ import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.layout.size
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -146,6 +156,10 @@ private val PlateNameRoom = 28.dp
 private object ControlCenterWarmed { var done = false }
 
 private const val CC_WARM_AFTER_MS = 3_000L
+
+/** The fade-in of Home's tiles when it is ready, and the longest the pictures are waited for. */
+private const val REVEAL_MS = 350
+private const val READY_WAIT_MS = 4_000L
 
 private val GridMargin = 56.dp
 
@@ -460,6 +474,12 @@ fun HomeScreen(
         withFrameNanos { }
         runCatching { requester(key).requestFocus() }
     }
+    // The loading state: tiles, clock and pill stay hidden until Home is ready (HomeViewModel.ready),
+    // then fade in once. Only the layers above the wallpaper: the picture and the glass shelf stay.
+    val reveal = remember { Animatable(if (vm.ready) 1f else 0f) }
+    LaunchedEffect(vm.ready) {
+        if (vm.ready) reveal.animateTo(1f, tween(if (reduced) 0 else REVEAL_MS, easing = Motion.EaseOut))
+    }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused, vm.homeResetPending, vm.loaded) {
         if (windowFocused && vm.homeResetPending && vm.loaded) {
@@ -754,7 +774,8 @@ fun HomeScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .offset { IntOffset(0, -scroll.value.roundToInt()) },
+                    .offset { IntOffset(0, -scroll.value.roundToInt()) }
+                    .graphicsLayer { alpha = reveal.value },
             ) {
                 val clockRight = AerialSettings.clockRight
                 val clockLines = remember { java.util.TreeMap<String, FloatArray>() }
@@ -894,6 +915,10 @@ fun HomeScreen(
 
         homeShot?.let { shot -> Canvas(Modifier.fillMaxSize()) { drawImage(shot) } }
         PanelBackdrop(Wallpapers.frosted.takeIf { Wallpapers.backdrop != null }, { backdropFrost }, { backdropVeil })
+        // Running only while Home is getting ready: nothing animates once it is.
+        if (!vm.ready || reveal.isRunning) {
+            LoadingSpinner(Modifier.align(Alignment.Center).graphicsLayer { alpha = 1f - reveal.value })
+        }
 
         // The pill holds only the network and Control Center. The time joins it once the clock
         // above the top row has scrolled away, so the screen never shows the time twice. The small
@@ -902,7 +927,7 @@ fun HomeScreen(
             Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 28.dp, end = metrics.margin - 14.dp)
-                .graphicsLayer { alpha = if (overlay is Overlay.ControlCenter) 0f else 1f },
+                .graphicsLayer { alpha = if (overlay is Overlay.ControlCenter) 0f else reveal.value },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!AerialSettings.largeClock && AerialSettings.clockRight) {
@@ -968,6 +993,25 @@ fun HomeScreen(
         // frames, nearly transparent, so that their first opening is not their first draw (see
         // ControlCenter, WallpaperSheet).
         var ccWarm by remember { mutableStateOf(false) }
+        // Before Home is shown, while nobody can see it: the pictures first (the view model), then
+        // the two panels' first draws, then the reveal. Done at the first idle moment, they landed
+        // on the first presses of the remote.
+        LaunchedEffect(vm.loaded) {
+            if (!vm.loaded || vm.ready) return@LaunchedEffect
+            withTimeoutOrNull(READY_WAIT_MS) { snapshotFlow { vm.facesReady }.first { it } }
+            if (!ControlCenterWarmed.done && vm.overlay == Overlay.None) {
+                ControlCenterWarmed.done = true
+                ccWarm = true
+                repeat(3) { withFrameNanos { } }
+                ccWarm = false
+                withFrameNanos { }
+                sheetWarm = true
+                repeat(3) { withFrameNanos { } }
+                sheetWarm = false
+            }
+            withFrameNanos { }
+            vm.markReady()
+        }
         LaunchedEffect(vm.loaded) {
             if (!vm.loaded || ControlCenterWarmed.done) return@LaunchedEffect
             while (true) {
@@ -975,6 +1019,7 @@ fun HomeScreen(
                 val idle = SystemClock.uptimeMillis() - vm.lastInputAt > CC_WARM_AFTER_MS
                 if (idle && vm.overlay == Overlay.None && !vm.screensaverVisible && vm.resumed) break
             }
+            if (ControlCenterWarmed.done) return@LaunchedEffect
             ControlCenterWarmed.done = true
             ccWarm = true
             repeat(3) { withFrameNanos { } }
@@ -1171,5 +1216,22 @@ fun HomeScreen(
                 else -> null
             },
         )
+    }
+}
+
+/** The loading state's ring: a quiet arc turning over a faint circle. Only composed while Home gets ready. */
+@Composable
+private fun LoadingSpinner(modifier: Modifier = Modifier) {
+    val turn = rememberInfiniteTransition(label = "loading").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "loading-turn",
+    )
+    Canvas(modifier.size(34.dp)) {
+        val stroke = 3.dp.toPx()
+        val inset = Offset(stroke / 2, stroke / 2)
+        val box = Size(size.width - stroke, size.height - stroke)
+        drawArc(Color.White.copy(alpha = 0.16f), 0f, 360f, false, inset, box, style = Stroke(stroke))
+        rotate(turn.value) {
+            drawArc(Color.White.copy(alpha = 0.85f), 0f, 100f, false, inset, box, style = Stroke(stroke, cap = StrokeCap.Round))
+        }
     }
 }
